@@ -67,6 +67,7 @@ test('reader can open a friend conversation and send a message', async ({ page }
       email: friendEmail,
       readingDate: '2026-12-07',
       completedAt: new Date().toISOString(),
+      streak: 4,
     }]),
   }));
   await page.route('**/api/friends/*/messages', async (route) => {
@@ -97,6 +98,7 @@ test('reader can open a friend conversation and send a message', async ({ page }
   await expect(page.getByText(
     `${friendEmail} completed the reading for 2026-12-07.`
   )).toBeVisible();
+  await expect(page.getByText('Streak: 4 days')).toBeVisible();
   await page.getByRole('button', { name: 'Message' }).click();
   await expect(page.getByRole('heading', {
     name: `Conversation with ${friendEmail}`,
@@ -129,12 +131,14 @@ test('reader can open a friend conversation and send a message', async ({ page }
         email: 'friend@example.test',
         readingDate: '2026-12-08',
         completedAt: new Date().toISOString(),
+        streak: 5,
       },
     });
   });
   await expect(page.getByText(
     'friend@example.test completed the reading for 2026-12-08.'
   )).toBeVisible();
+  await expect(page.getByText('Streak: 5 days')).toBeVisible();
 });
 
 test('reader can share a selected verse from the library', async ({ page }) => {

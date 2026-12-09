@@ -53,6 +53,8 @@ export function ProgressProvider({ children, authenticated = false }) {
       ? (savedProgress.completedReadings || []).filter((id) => assignedReadingIds.includes(id))
       : []
   ));
+  const allAssignedReadingsComplete = assignedReadingIds.length > 0 &&
+    assignedReadingIds.every((id) => completedReadings.includes(id));
   const [completedDates, setCompletedDates] = useState(savedProgress.completedDates || []);
   const [streak, setStreak] = useState(savedProgress.streak || 0);
   const [progressLoaded, setProgressLoaded] = useState(false);
@@ -136,12 +138,20 @@ export function ProgressProvider({ children, authenticated = false }) {
   useEffect(() => {
     if (!progressLoaded) return;
 
+    const nextCompletedDates = new Set(completedDates);
+    if (allAssignedReadingsComplete) {
+      nextCompletedDates.add(readingDate);
+    } else {
+      nextCompletedDates.delete(readingDate);
+    }
+    const normalizedDates = Array.from(nextCompletedDates);
+    const nextStreak = calculateStreak(normalizedDates, readingDate);
     const currentProgress = getSavedProgress();
     const nextProgress = {
       ...currentProgress,
       completedReadings,
-      completedDates,
-      streak,
+      completedDates: normalizedDates,
+      streak: nextStreak,
       readingDate,
     };
 
@@ -156,7 +166,14 @@ export function ProgressProvider({ children, authenticated = false }) {
         console.error('Unable to save reading progress', error);
       });
     }
-  }, [authenticated, completedReadings, progressLoaded, readingDate, streak]);
+  }, [
+    allAssignedReadingsComplete,
+    authenticated,
+    completedDates,
+    completedReadings,
+    progressLoaded,
+    readingDate,
+  ]);
 
   return (
     <ProgressContext.Provider value={{ completedReadings, setCompletedReadings, streak }}>

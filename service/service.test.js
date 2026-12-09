@@ -27,7 +27,7 @@ jest.mock('./database', () => ({
     const storedUser = mockUsers.get(email);
     if (storedUser) storedUser.progress = progress;
   }),
-  addReadingActivity: jest.fn(async (email, readingDate, completedAt) => {
+  addReadingActivity: jest.fn(async (email, readingDate, completedAt, streak) => {
     const existing = mockReadingActivities.find((activity) => (
       activity.email === email && activity.readingDate === readingDate
     ));
@@ -38,6 +38,7 @@ jest.mock('./database', () => ({
       email,
       readingDate,
       completedAt,
+      streak,
     };
     mockReadingActivities.push(activity);
     return activity;
@@ -227,6 +228,7 @@ test('broadcasts a newly completed reading to friends only once', async () => {
         activity: expect.objectContaining({
           email: reader.email,
           readingDate,
+          streak: 1,
         }),
       })
     );
@@ -249,6 +251,7 @@ test('broadcasts a newly completed reading to friends only once', async () => {
     expect(friendActivity.body[0]).toMatchObject({
       email: reader.email,
       readingDate,
+      streak: 1,
     });
 
     const unrelatedActivity = await request(app)

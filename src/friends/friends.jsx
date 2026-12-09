@@ -411,6 +411,11 @@ export function Friends({ userEmail }) {
                   {activities.map((activity) => (
                     <li className="list-group-item" key={activity.id}>
                       <strong>{activity.email}</strong> completed the reading for {activity.readingDate}.
+                      {Number.isSafeInteger(activity.streak) && activity.streak >= 0 && (
+                        <small className="d-block text-secondary">
+                          Streak: {activity.streak} {activity.streak === 1 ? 'day' : 'days'}
+                        </small>
+                      )}
                       <small className="d-block text-secondary">
                         {new Date(activity.completedAt).toLocaleTimeString()}
                       </small>

@@ -88,7 +88,7 @@ sequenceDiagram
 - Structured Reading Plans: Users can select different timelines to read the New Testament, such as the weekly 5x5 Weekday Plan (260 chapters over 52 weeks) or the 90-Day Sprint.
 - Reading Interface: A clean, responsive library canvas to read chapters, complete with footnote support and multiple translations.
 - Friends and direct messages: Users can send and accept persisted friend requests, exchange text messages, share selected verses, and view friends' persisted reading-completion activity with live updates.
-- Real-Time Sharing roadmap: Live streak updates and richer shared-study activity are planned extensions of the current reading experience.
+- Real-Time Sharing roadmap: Richer shared-study activity is a planned extension of the current reading experience.
 
 ## Technologies and implementation
 

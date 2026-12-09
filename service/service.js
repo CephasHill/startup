@@ -100,7 +100,8 @@ apiRouter.put('/progress', verifyAuth, async (req, res) => {
     const activity = await DB.addReadingActivity(
       req.user.email,
       readingDate,
-      new Date()
+      new Date(),
+      progress.streak
     );
     if (activity) {
       friends.forEach((friendEmail) => {

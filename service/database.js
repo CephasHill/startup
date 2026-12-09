@@ -91,13 +91,19 @@ async function getFriendActivity(email) {
     email: activity.readerEmail,
     readingDate: activity.readingDate,
     completedAt: activity.completedAt,
+    streak: activity.streak,
   }));
 }
 
-async function addReadingActivity(readerEmail, readingDate, completedAt) {
+async function addReadingActivity(readerEmail, readingDate, completedAt, streak) {
+  const activity = { readerEmail, readingDate, completedAt };
+  if (Number.isSafeInteger(streak) && streak >= 0) {
+    activity.streak = streak;
+  }
+
   const result = await readingActivityCollection.updateOne(
     { readerEmail, readingDate },
-    { $setOnInsert: { readerEmail, readingDate, completedAt } },
+    { $setOnInsert: activity },
     { upsert: true }
   );
   if (result.upsertedCount === 0) return null;
@@ -107,6 +113,7 @@ async function addReadingActivity(readerEmail, readingDate, completedAt) {
     email: readerEmail,
     readingDate,
     completedAt,
+    streak: activity.streak,
   };
 }
 
