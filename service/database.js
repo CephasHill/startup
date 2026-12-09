@@ -222,6 +222,20 @@ async function areFriends(firstEmail, secondEmail) {
   return Boolean(first || second);
 }
 
+async function removeFriend(firstEmail, secondEmail) {
+  const [firstUpdate, secondUpdate] = await Promise.all([
+    userCollection.updateOne(
+      { email: firstEmail },
+      { $pull: { friends: secondEmail } }
+    ),
+    userCollection.updateOne(
+      { email: secondEmail },
+      { $pull: { friends: firstEmail } }
+    ),
+  ]);
+  return firstUpdate.modifiedCount > 0 || secondUpdate.modifiedCount > 0;
+}
+
 async function getMessages(firstEmail, secondEmail) {
   const messages = await messageCollection.find({
     $or: [
@@ -309,6 +323,7 @@ module.exports = {
   addFriendRequest,
   acceptFriendRequest,
   areFriends,
+  removeFriend,
   getMessages,
   getUnreadMessageCounts,
   markMessagesRead,

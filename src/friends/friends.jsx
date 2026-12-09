@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 function mergeMessages(currentMessages, loadedMessages) {
   const messagesById = new Map();
@@ -54,11 +54,13 @@ export function Friends({ userEmail, userName }) {
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [liveStatus, setLiveStatus] = useState('connecting');
   const selectedFriendEmailRef = useRef('');
+  const conversationBodyRef = useRef(null);
   const socketRef = useRef(null);
   const typingTimeoutRef = useRef(null);
   const friendTypingTimeoutRef = useRef(null);
   const typingActiveRef = useRef(false);
   const lastTypingSentAtRef = useRef(0);
+  const removedFriendEmailsRef = useRef(new Set());
   const selectedFriend = friends.find((friend) => friend.email === selectedFriendEmail);
   const selectedFriendName = selectedFriend
     ? getProfileDisplayName(selectedFriend)
@@ -104,6 +106,7 @@ export function Friends({ userEmail, userName }) {
 
   useEffect(() => {
     selectedFriendEmailRef.current = '';
+    removedFriendEmailsRef.current.clear();
     setSelectedFriendEmail('');
     setMessages([]);
     setMessageText('');
@@ -138,13 +141,34 @@ export function Friends({ userEmail, userName }) {
       })
       .then(([loadedFriends, loadedRequests, loadedActivities, loadedUnread]) => {
         if (cancelled) return;
-        setFriends(loadedFriends);
+        setFriends((currentFriends) => {
+          const profilesByEmail = new Map(
+            currentFriends.map((friend) => [friend.email, friend])
+          );
+          loadedFriends.forEach((friend) => {
+            if (!removedFriendEmailsRef.current.has(friend.email)) {
+              profilesByEmail.set(friend.email, friend);
+            }
+          });
+          return Array.from(profilesByEmail.values()).sort((first, second) => (
+            getProfileDisplayName(first).localeCompare(getProfileDisplayName(second))
+          ));
+        });
         setRequests(loadedRequests);
         setActivities((currentActivities) => (
-          mergeActivities(currentActivities, loadedActivities)
+          mergeActivities(
+            currentActivities,
+            loadedActivities.filter((activity) => (
+              !removedFriendEmailsRef.current.has(activity.email)
+            ))
+          )
         ));
         setUnreadCounts(Object.fromEntries(
-          loadedUnread.map(({ friendEmail, count }) => [friendEmail, count])
+          loadedUnread
+            .filter(({ friendEmail }) => (
+              !removedFriendEmailsRef.current.has(friendEmail)
+            ))
+            .map(({ friendEmail, count }) => [friendEmail, count])
         ));
         setError('');
       })
@@ -272,6 +296,35 @@ export function Friends({ userEmail, userName }) {
         }
 
         if (!payload || payload.type !== 'message' || !payload.message) {
+          if (payload && payload.type === 'friend-request-accepted') {
+            const friend = payload.friend;
+            if (friend && typeof friend.email === 'string' &&
+                (friend.username === null || typeof friend.username === 'string')) {
+              const acceptedFriend = {
+                email: friend.email,
+                username: friend.username,
+              };
+              removedFriendEmailsRef.current.delete(acceptedFriend.email);
+              setFriends((currentFriends) => {
+                if (currentFriends.some(({ email }) => email === acceptedFriend.email)) {
+                  return currentFriends;
+                }
+                return [...currentFriends, acceptedFriend].sort((first, second) => (
+                  getProfileDisplayName(first).localeCompare(getProfileDisplayName(second))
+                ));
+              });
+              setNotice(`${getProfileDisplayName(acceptedFriend)} accepted your friend request.`);
+              return;
+            }
+          }
+          if (payload && payload.type === 'friend-removed') {
+            const friend = payload.friend;
+            if (friend && typeof friend.email === 'string' &&
+                (friend.username === null || typeof friend.username === 'string')) {
+              removeFriendFromView(friend);
+              return;
+            }
+          }
           if (payload && payload.type === 'typing') {
             if (payload.senderEmail === selectedFriendEmailRef.current &&
                 payload.recipientEmail === userEmail &&
@@ -423,6 +476,13 @@ export function Friends({ userEmail, userName }) {
     };
   }, [selectedFriendEmail, userEmail]);
 
+  useLayoutEffect(() => {
+    const conversationBody = conversationBodyRef.current;
+    if (conversationBody && selectedFriendEmail && !messagesLoading) {
+      conversationBody.scrollTop = conversationBody.scrollHeight;
+    }
+  }, [messages, messagesLoading, selectedFriendEmail]);
+
   async function sendFriendRequest(event) {
     event.preventDefault();
     setError('');
@@ -459,6 +519,7 @@ export function Friends({ userEmail, userName }) {
       setRequests((currentRequests) => (
         currentRequests.filter((currentRequest) => currentRequest.email !== request.email)
       ));
+      removedFriendEmailsRef.current.delete(request.email);
       setFriends((currentFriends) => (
         [...currentFriends, request].sort((first, second) => (
           getProfileDisplayName(first).localeCompare(getProfileDisplayName(second))
@@ -477,6 +538,58 @@ export function Friends({ userEmail, userName }) {
     setSelectedFriendEmail(email);
     setError('');
     setNotice('');
+  }
+
+  function removeFriendFromView(friend) {
+    removedFriendEmailsRef.current.add(friend.email);
+    setFriends((currentFriends) => (
+      currentFriends.filter((currentFriend) => currentFriend.email !== friend.email)
+    ));
+    setActivities((currentActivities) => (
+      currentActivities.filter((activity) => activity.email !== friend.email)
+    ));
+    setUnreadCounts((currentCounts) => {
+      const nextCounts = { ...currentCounts };
+      delete nextCounts[friend.email];
+      return nextCounts;
+    });
+
+    if (selectedFriendEmailRef.current === friend.email) {
+      stopTyping();
+      selectedFriendEmailRef.current = '';
+      setSelectedFriendEmail('');
+      setMessages([]);
+      setMessageText('');
+      clearTimeout(friendTypingTimeoutRef.current);
+      setFriendTyping(false);
+    }
+
+    setNotice(`${getProfileDisplayName(friend)} is no longer in your friends list.`);
+  }
+
+  async function removeFriend(email) {
+    const friend = friends.find((currentFriend) => currentFriend.email === email);
+    if (!friend) return;
+    const friendName = getProfileDisplayName(friend);
+    if (!window.confirm(
+      `Remove ${friendName} from your friends? Past messages will be kept.`
+    )) {
+      return;
+    }
+
+    setError('');
+    setNotice('');
+    try {
+      const response = await fetch(
+        `/api/friends/${encodeURIComponent(email)}`,
+        { method: 'DELETE' }
+      );
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.msg || 'Unable to remove friend');
+      removeFriendFromView(result.friend || friend);
+    } catch (removeError) {
+      setError(removeError.message);
+    }
   }
 
   async function sendMessage(event) {
@@ -639,9 +752,17 @@ export function Friends({ userEmail, userName }) {
                         {selectedFriendName} is typing...
                       </p>
                     )}
+                    <button
+                      className="btn btn-outline-danger btn-sm ms-auto dm-remove-friend"
+                      type="button"
+                      aria-label={`Remove ${selectedFriendName} as a friend`}
+                      onClick={() => removeFriend(selectedFriendEmail)}
+                    >
+                      Remove friend
+                    </button>
                   </header>
 
-                  <div className="dm-conversation-body">
+                  <div className="dm-conversation-body" ref={conversationBodyRef}>
                     {messagesLoading ? (
                       <p className="dm-message-placeholder">Loading messages...</p>
                     ) : messages.length === 0 ? (

@@ -1,4 +1,6 @@
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
 const request = require('supertest');
 const { randomUUID } = require('crypto');
 const { WebSocket } = require('ws');
@@ -126,6 +128,17 @@ jest.mock('./database', () => ({
     ((mockUsers.get(firstEmail) || {}).friends || []).includes(secondEmail) ||
     ((mockUsers.get(secondEmail) || {}).friends || []).includes(firstEmail)
   )),
+  removeFriend: jest.fn(async (firstEmail, secondEmail) => {
+    const first = mockUsers.get(firstEmail);
+    const second = mockUsers.get(secondEmail);
+    if (!first || !second) return false;
+    const firstFriends = first.friends || [];
+    const secondFriends = second.friends || [];
+    first.friends = firstFriends.filter((email) => email !== secondEmail);
+    second.friends = secondFriends.filter((email) => email !== firstEmail);
+    return first.friends.length !== firstFriends.length ||
+      second.friends.length !== secondFriends.length;
+  }),
   getMessages: jest.fn(async (firstEmail, secondEmail) => (
     mockMessages.filter((message) => (
       (message.senderEmail === firstEmail && message.recipientEmail === secondEmail) ||
@@ -276,6 +289,38 @@ test('requires authentication for profile and progress endpoints', async () => {
   expect(username.status).toBe(401);
 });
 
+test('serves the SPA for client routes without masking unknown API routes', async () => {
+  const publicDirectory = path.join(__dirname, 'public');
+  const indexPath = path.join(publicDirectory, 'index.html');
+  let createdDirectory = false;
+  let createdIndex = false;
+
+  try {
+    if (!fs.existsSync(publicDirectory)) {
+      fs.mkdirSync(publicDirectory);
+      createdDirectory = true;
+    }
+    if (!fs.existsSync(indexPath)) {
+      fs.writeFileSync(
+        indexPath,
+        '<!doctype html><html><body><div id="root"></div></body></html>'
+      );
+      createdIndex = true;
+    }
+
+    const expectedIndex = fs.readFileSync(indexPath, 'utf8');
+    const clientRoute = await request(app).get('/friends');
+    expect(clientRoute.status).toBe(200);
+    expect(clientRoute.text).toBe(expectedIndex);
+
+    const unknownApiRoute = await request(app).get('/api/not-a-route');
+    expect(unknownApiRoute.status).toBe(404);
+  } finally {
+    if (createdIndex) fs.unlinkSync(indexPath);
+    if (createdDirectory) fs.rmdirSync(publicDirectory);
+  }
+});
+
 test('returns the authenticated profile and persists progress', async () => {
   const { email, response } = await createUser();
   const cookie = response.headers['set-cookie'];
@@ -393,10 +438,25 @@ test('friend requests require authentication and support the request lifecycle',
     { email: requester.email, username: requester.username },
   ]);
 
-  const accepted = await request(app)
-    .post(`/api/friends/requests/${encodeURIComponent(requester.email)}/accept`)
-    .set('Cookie', recipientCookie);
-  expect(accepted.status).toBe(200);
+  const notifyRequester = jest.spyOn(realtime, 'sendToUser').mockImplementation(() => {});
+  try {
+    const accepted = await request(app)
+      .post(`/api/friends/requests/${encodeURIComponent(requester.email)}/accept`)
+      .set('Cookie', recipientCookie);
+    expect(accepted.status).toBe(200);
+    expect(notifyRequester).toHaveBeenCalledWith(
+      requester.email,
+      {
+        type: 'friend-request-accepted',
+        friend: {
+          email: recipient.email,
+          username: recipient.username,
+        },
+      }
+    );
+  } finally {
+    notifyRequester.mockRestore();
+  }
 
   const requesterFriends = await request(app)
     .get('/api/friends')
@@ -476,6 +536,65 @@ test('friend requests reject self-adds, unknown accounts, and duplicates', async
     .send({ email: recipient.email });
   expect(firstRequest.status).toBe(201);
   expect(duplicateRequest.status).toBe(409);
+});
+
+test('removing a friend updates both profiles and retains their message history', async () => {
+  const firstUser = await createUser();
+  const secondUser = await createUser();
+  const firstProfile = mockUsers.get(firstUser.email);
+  const secondProfile = mockUsers.get(secondUser.email);
+  firstProfile.friends = [secondUser.email];
+  secondProfile.friends = [firstUser.email];
+  const existingMessage = {
+    id: 'existing-message',
+    senderEmail: firstUser.email,
+    recipientEmail: secondUser.email,
+    text: 'A note we want to keep.',
+    sentAt: new Date(),
+  };
+  mockMessages.push(existingMessage);
+  const sendToUser = jest.spyOn(realtime, 'sendToUser').mockImplementation(() => {});
+
+  try {
+    const unauthenticated = await request(app)
+      .delete(`/api/friends/${encodeURIComponent(secondUser.email)}`);
+    expect(unauthenticated.status).toBe(401);
+
+    const removed = await request(app)
+      .delete(`/api/friends/${encodeURIComponent(secondUser.email)}`)
+      .set('Cookie', firstUser.response.headers['set-cookie']);
+    expect(removed.status).toBe(200);
+    expect(removed.body).toEqual({
+      friend: {
+        email: secondUser.email,
+        username: secondUser.username,
+      },
+    });
+    expect(firstProfile.friends).toEqual([]);
+    expect(secondProfile.friends).toEqual([]);
+    expect(sendToUser).toHaveBeenNthCalledWith(1, firstUser.email, {
+      type: 'friend-removed',
+      friend: {
+        email: secondUser.email,
+        username: secondUser.username,
+      },
+    });
+    expect(sendToUser).toHaveBeenNthCalledWith(2, secondUser.email, {
+      type: 'friend-removed',
+      friend: {
+        email: firstUser.email,
+        username: firstUser.username,
+      },
+    });
+
+    const inaccessibleMessages = await request(app)
+      .get(`/api/friends/${encodeURIComponent(secondUser.email)}/messages`)
+      .set('Cookie', firstUser.response.headers['set-cookie']);
+    expect(inaccessibleMessages.status).toBe(403);
+    expect(mockMessages).toContain(existingMessage);
+  } finally {
+    sendToUser.mockRestore();
+  }
 });
 
 test('friends can exchange persistent messages, but non-friends cannot', async () => {

@@ -1,4 +1,5 @@
 const express = require('express');
+const path = require('path');
 const cookieParser = require('cookie-parser');
 const bcrypt = require('bcryptjs');
 const uuid = require('uuid');
@@ -9,11 +10,12 @@ const realtime = require('./websocket');
 const app = express();
 const authCookieName = 'token';
 const usernamePattern = /^[a-z0-9_]{3,20}$/;
+const publicDirectory = path.join(__dirname, 'public');
 
 // Middleware parses requests, manages cookies, and serves the React frontend.
 app.use(express.json());
 app.use(cookieParser());
-app.use(express.static('public'));
+app.use(express.static(publicDirectory));
 
 // All backend API routes are grouped under /api.
 const apiRouter = express.Router();
@@ -240,7 +242,46 @@ apiRouter.post('/friends/requests/:email/accept', verifyAuth, async (req, res) =
     res.status(404).send({ msg: 'Friend request not found' });
     return;
   }
+  realtime.sendToUser(requesterEmail, {
+    type: 'friend-request-accepted',
+    friend: {
+      email: req.user.email,
+      username: req.user.username || null,
+    },
+  });
   res.send({ email: requesterEmail, status: 'accepted' });
+});
+
+apiRouter.delete('/friends/:email', verifyAuth, async (req, res) => {
+  const friendEmail = req.params.email;
+  if (!await DB.areFriends(req.user.email, friendEmail)) {
+    res.status(404).send({ msg: 'Friend not found' });
+    return;
+  }
+
+  const friend = await DB.getUser(friendEmail);
+  if (!await DB.removeFriend(req.user.email, friendEmail)) {
+    res.status(404).send({ msg: 'Friend not found' });
+    return;
+  }
+
+  const removedFriend = {
+    email: friendEmail,
+    username: friend && friend.username ? friend.username : null,
+  };
+  const currentUser = {
+    email: req.user.email,
+    username: req.user.username || null,
+  };
+  realtime.sendToUser(req.user.email, {
+    type: 'friend-removed',
+    friend: removedFriend,
+  });
+  realtime.sendToUser(friendEmail, {
+    type: 'friend-removed',
+    friend: currentUser,
+  });
+  res.send({ friend: removedFriend });
 });
 
 apiRouter.get('/friends/:email/messages', verifyAuth, async (req, res) => {
@@ -349,6 +390,17 @@ apiRouter.get('/verse/random', async (_req, res) => {
     console.error('Unable to retrieve random Bible verse', error);
     res.status(502).send({ msg: 'Unable to retrieve random Bible verse' });
   }
+});
+
+app.use((req, res, next) => {
+  if (req.method !== 'GET' || req.path === '/api' || req.path.startsWith('/api/')) {
+    next();
+    return;
+  }
+
+  res.sendFile(path.join(publicDirectory, 'index.html'), (error) => {
+    if (error) next(error);
+  });
 });
 
 // Middleware that allows a request through only when its session token is valid.

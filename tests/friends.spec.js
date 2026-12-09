@@ -41,6 +41,15 @@ test('reader can open a friend conversation and send a message', async ({ page }
   const friendEmail = 'friend@example.test';
   const friendUserName = 'friend';
   const messageText = 'I noticed something interesting in this chapter.';
+  const historyStartedAt = Date.now() - 30000;
+  const olderMessages = Array.from({ length: 24 }, (_message, index) => ({
+    id: `saved-message-${index}`,
+    senderEmail: friendEmail,
+    recipientEmail: userEmail,
+    kind: 'text',
+    text: `Earlier thought ${index + 1}. ${'More detail. '.repeat(8)}`,
+    sentAt: new Date(historyStartedAt + index * 1000).toISOString(),
+  }));
 
   await mockWebSocket(page);
   await page.route('**/api/auth/me', (route) => route.fulfill({
@@ -89,19 +98,30 @@ test('reader can open a friend conversation and send a message', async ({ page }
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify([{
-          id: 'verse-note-1',
-          senderEmail: friendEmail,
-          recipientEmail: userEmail,
-          kind: 'verse',
-          verse: {
-            reference: 'John 1:1',
-            text: 'In the beginning was the Word.',
-            translation: 'BSB',
-            note: 'This reminds me of the opening of Genesis.',
+        body: JSON.stringify([
+          {
+            id: 'verse-note-1',
+            senderEmail: friendEmail,
+            recipientEmail: userEmail,
+            kind: 'verse',
+            verse: {
+              reference: 'John 1:1',
+              text: 'In the beginning was the Word.',
+              translation: 'BSB',
+              note: 'This reminds me of the opening of Genesis.',
+            },
+            sentAt: new Date(historyStartedAt - 1000).toISOString(),
           },
-          sentAt: new Date().toISOString(),
-        }]),
+          ...olderMessages,
+          {
+            id: 'most-recent-message',
+            senderEmail: friendEmail,
+            recipientEmail: userEmail,
+            kind: 'text',
+            text: 'The most recent saved message.',
+            sentAt: new Date(historyStartedAt + 25000).toISOString(),
+          },
+        ]),
       });
       return;
     }
@@ -159,6 +179,11 @@ test('reader can open a friend conversation and send a message', async ({ page }
   await expect(page.getByText(
     'This reminds me of the opening of Genesis.'
   )).toBeVisible();
+  const conversationBody = page.locator('.dm-conversation-body');
+  await expect.poll(() => conversationBody.evaluate((body) => (
+    body.scrollTop + body.clientHeight >= body.scrollHeight - 1
+  ))).toBe(true);
+  await expect(page.getByText('The most recent saved message.')).toBeVisible();
   await page.getByRole('textbox', { name: 'Message' }).fill(messageText);
   const outgoingTypingUpdates = await page.evaluate(() => window.__ntSentMessages);
   expect(outgoingTypingUpdates).toContainEqual({
@@ -233,6 +258,19 @@ test('reader can open a friend conversation and send a message', async ({ page }
     '@friend completed the reading for 2026-12-08.'
   )).toBeVisible();
   await expect(page.getByText('Streak: 5 days')).toBeVisible();
+  await page.evaluate(() => {
+    window.__ntConnectSocket.emitMessage({
+      type: 'friend-request-accepted',
+      friend: {
+        email: 'new-friend@example.test',
+        username: 'new_friend',
+      },
+    });
+  });
+  await expect(page.getByText('@new_friend accepted your friend request.')).toBeVisible();
+  await expect(page.getByRole('button', {
+    name: 'Open conversation with @new_friend',
+  })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   const pageWidths = await page.evaluate(() => ({
@@ -240,6 +278,107 @@ test('reader can open a friend conversation and send a message', async ({ page }
     scroll: document.documentElement.scrollWidth,
   }));
   expect(pageWidths.scroll).toBeLessThanOrEqual(pageWidths.client);
+});
+
+test('reader can remove a friend and see live removals from others', async ({ page }) => {
+  const friendEmail = 'friend@example.test';
+  const otherFriendEmail = 'other@example.test';
+  let deleteUrl;
+
+  await mockWebSocket(page);
+  await page.route('**/api/auth/me', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ email: 'reader@example.test', username: 'reader' }),
+  }));
+  await page.route('**/api/progress', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: '{}',
+  }));
+  await page.route('**/api/friends', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify([
+      { email: friendEmail, username: 'friend' },
+      { email: otherFriendEmail, username: 'other' },
+    ]),
+  }));
+  await page.route('**/api/friends/requests', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: '[]',
+  }));
+  await page.route('**/api/friends/activity', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: '[]',
+  }));
+  await page.route('**/api/friends/unread', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: '[]',
+  }));
+  await page.route('**/api/friends/*/messages', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: '[]',
+  }));
+  await page.route('**/api/friends/*/read', (route) => route.fulfill({
+    status: 204,
+    body: '',
+  }));
+  await page.route('**/api/friends/**', async (route) => {
+    if (route.request().method() !== 'DELETE') {
+      await route.fallback();
+      return;
+    }
+
+    deleteUrl = route.request().url();
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        friend: { email: friendEmail, username: 'friend' },
+      }),
+    });
+  });
+
+  await page.goto('/friends');
+  await page.getByRole('button', {
+    name: 'Open conversation with @friend',
+  }).click();
+  let confirmationMessage;
+  page.once('dialog', async (dialog) => {
+    confirmationMessage = dialog.message();
+    await dialog.accept();
+  });
+  await page.getByRole('button', {
+    name: 'Remove @friend as a friend',
+  }).click();
+
+  await expect(page.getByRole('button', {
+    name: 'Open conversation with @friend',
+  })).toHaveCount(0);
+  expect(confirmationMessage).toContain('Past messages will be kept.');
+  await expect(page.getByRole('heading', {
+    name: 'Conversation with @friend',
+  })).toHaveCount(0);
+  await expect(page.getByText('@friend is no longer in your friends list.')).toBeVisible();
+  expect(new URL(deleteUrl).pathname).toBe(
+    `/api/friends/${encodeURIComponent(friendEmail)}`
+  );
+
+  await page.evaluate((email) => {
+    window.__ntConnectSocket.emitMessage({
+      type: 'friend-removed',
+      friend: { email, username: 'other' },
+    });
+  }, otherFriendEmail);
+  await expect(page.getByRole('button', {
+    name: 'Open conversation with @other',
+  })).toHaveCount(0);
+  await expect(page.getByText('@other is no longer in your friends list.')).toBeVisible();
 });
 
 test('reader can share a selected verse from the library', async ({ page }) => {
