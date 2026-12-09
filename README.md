@@ -4,7 +4,7 @@
 
 [Live site](https://startup.peterhill.click) · [GitHub repository](https://github.com/CephasHill/startup) · [Development notes](notes.md)
 
-> **Project status:** The React frontend, authentication flow, Express service, Bible API integration, MongoDB persistence, friend connections, direct messages, and live message delivery are implemented. Live friend reading activity remains a planned milestone.
+> **Project status:** The React frontend, authentication flow, Express service, Bible API integration, MongoDB persistence, friend connections, direct messages, verse sharing, and live reading updates are implemented. Production WebSocket proxy behavior remains to be verified.
 
 ## Project overview
 
@@ -17,7 +17,7 @@ This project demonstrates a responsive React single-page application, client-sid
 - **Daily reading workflow:** Date-based chapter assignments, completion tracking, and streak-focused dashboard.
 - **Reading experience:** Full New Testament navigation, chapter routes, verse numbering, footnotes, and translation selection.
 - **Responsive interface:** Bootstrap and custom CSS create a consistent experience across desktop and mobile layouts.
-- **Social direction:** Authenticated friends can exchange persistent direct messages, share selected verses, and receive messages live. Shared reading activity is planned next.
+- **Social direction:** Authenticated friends can exchange persistent direct messages, share selected verses, and see live message and reading-completion updates.
 - **Maintainable structure:** React components are organized by feature, with shared settings and progress managed through context providers.
 
 ## Run locally
@@ -77,9 +77,9 @@ sequenceDiagram
     actor Server
     actor Friends
     User->>Server: Logs in and completes daily NT reading
-    Server->>Database: Saves updated streak
-    Server->>Friends: WebSocket pushes live streak update
-    Friends-->>User: View live progress on dashboard
+    Server->>Database: Saves updated reading progress
+    Server->>Friends: WebSocket pushes reading-completed event
+    Friends-->>User: View live activity on Friends page
 ```
 
 ## Key features
@@ -87,19 +87,19 @@ sequenceDiagram
 - Authentication foundation: A dedicated login experience and course-planned registration and logout flow.
 - Structured Reading Plans: Users can select different timelines to read the New Testament, such as the weekly 5x5 Weekday Plan (260 chapters over 52 weeks) or the 90-Day Sprint.
 - Reading Interface: A clean, responsive library canvas to read chapters, complete with footnote support and multiple translations.
-- Friends and direct messages: Users can send and accept persisted friend requests, exchange text messages, and share selected verses with friends.
-- Real-Time Sharing roadmap: Live friend reading activity and streak updates are planned extensions of the current reading experience.
+- Friends and direct messages: Users can send and accept persisted friend requests, exchange text messages, share selected verses, and see friends' reading-completion updates while online.
+- Real-Time Sharing roadmap: Live streak updates and richer shared-study activity are planned extensions of the current reading experience.
 
 ## Technologies and implementation
 
-The React frontend, Node.js service, authentication flow, Bible API integration, MongoDB persistence, and authenticated WebSocket message delivery are implemented.
+The React frontend, Node.js service, authentication flow, Bible API integration, MongoDB persistence, and authenticated WebSocket message and reading-activity delivery are implemented.
 
 - **HTML** - Semantic page structure supports the login, dashboard, reading, library, friends, and about views.
 - **CSS and Bootstrap** - Responsive layouts, accessible contrast, reusable styles, and responsive navigation.
 - **React and React Router** - A Vite-powered single-page application with feature-based components and route-based navigation.
 - **React Context and Hooks** - Shared reading settings and progress state, including persistence in browser local storage.
 - **Structured JSON data** - New Testament text and translation data are stored locally for fast chapter navigation without a network dependency.
-- **Service integrations** - A Node.js/Express service provides authentication, progress and social APIs, a proxy endpoint for random New Testament verses, MongoDB persistence, and authenticated WebSocket delivery for new messages.
+- **Service integrations** - A Node.js/Express service provides authentication, progress and social APIs, a proxy endpoint for random New Testament verses, MongoDB persistence, and authenticated WebSocket delivery for messages and reading-completion events.
 
 ## Course deliverables
 

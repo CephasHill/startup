@@ -107,6 +107,21 @@ test('reader can open a friend conversation and send a message', async ({ page }
     });
   }, liveMessageText);
   await expect(page.getByText(liveMessageText)).toBeVisible();
+
+  await page.evaluate(() => {
+    window.__ntConnectSocket.emitMessage({
+      type: 'reading-completed',
+      activity: {
+        id: 'friend@example.test:2026-12-08',
+        email: 'friend@example.test',
+        readingDate: '2026-12-08',
+        completedAt: new Date().toISOString(),
+      },
+    });
+  });
+  await expect(page.getByText(
+    'friend@example.test completed the reading for 2026-12-08.'
+  )).toBeVisible();
 });
 
 test('reader can share a selected verse from the library', async ({ page }) => {

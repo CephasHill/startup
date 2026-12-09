@@ -15,6 +15,7 @@ export function Friends({ userEmail }) {
   const [newFriendEmail, setNewFriendEmail] = useState('');
   const [selectedFriendEmail, setSelectedFriendEmail] = useState('');
   const [messages, setMessages] = useState([]);
+  const [activities, setActivities] = useState([]);
   const [messageText, setMessageText] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -114,6 +115,17 @@ export function Friends({ userEmail }) {
         }
 
         if (!payload || payload.type !== 'message' || !payload.message) {
+          if (payload && payload.type === 'reading-completed' && payload.activity) {
+            const { id, email, readingDate, completedAt } = payload.activity;
+            if (typeof id === 'string' && typeof email === 'string' &&
+                typeof readingDate === 'string' && typeof completedAt === 'string') {
+              setActivities((currentActivities) => (
+                [payload.activity, ...currentActivities.filter((activity) => activity.id !== id)]
+                  .slice(0, 5)
+              ));
+              return;
+            }
+          }
           console.error('Received an unexpected live message event', payload);
           setError('An unexpected live update was received.');
           return;
@@ -346,6 +358,24 @@ export function Friends({ userEmail }) {
                       >
                         Message
                       </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="mt-4" aria-labelledby="activity-heading">
+              <h3 id="activity-heading" className="section-title">Live reading activity</h3>
+              {activities.length === 0 ? (
+                <p>No new reading updates yet. Friend activity appears here while you are online.</p>
+              ) : (
+                <ul className="list-group" aria-live="polite">
+                  {activities.map((activity) => (
+                    <li className="list-group-item" key={activity.id}>
+                      <strong>{activity.email}</strong> completed the reading for {activity.readingDate}.
+                      <small className="d-block text-secondary">
+                        {new Date(activity.completedAt).toLocaleTimeString()}
+                      </small>
                     </li>
                   ))}
                 </ul>

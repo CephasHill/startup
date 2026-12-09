@@ -78,7 +78,35 @@ apiRouter.get('/progress', verifyAuth, (req, res) => {
 // Persist the authenticated user's reading progress.
 apiRouter.put('/progress', verifyAuth, async (req, res) => {
   const progress = req.body || {};
+  const previousCompletedDates = req.user.progress &&
+    Array.isArray(req.user.progress.completedDates)
+    ? req.user.progress.completedDates
+    : [];
+  const completedDates = Array.isArray(progress.completedDates)
+    ? progress.completedDates
+    : [];
+  const readingDate = typeof progress.readingDate === 'string'
+    ? progress.readingDate
+    : '';
+  const newlyCompleted = readingDate &&
+    completedDates.includes(readingDate) &&
+    !previousCompletedDates.includes(readingDate);
+  const friends = newlyCompleted
+    ? await DB.getFriends(req.user.email)
+    : [];
+
   await DB.updateProgress(req.user.email, progress);
+  if (newlyCompleted) {
+    const activity = {
+      id: `${req.user.email}:${readingDate}`,
+      email: req.user.email,
+      readingDate,
+      completedAt: new Date().toISOString(),
+    };
+    friends.forEach((friendEmail) => {
+      realtime.sendToUser(friendEmail, { type: 'reading-completed', activity });
+    });
+  }
   res.send(progress);
 });
 

@@ -82,7 +82,8 @@ jest.mock('./database', () => ({
 }));
 
 const app = require('./service');
-const { attachWebSocketServer } = require('./websocket');
+const realtime = require('./websocket');
+const { attachWebSocketServer } = realtime;
 
 beforeEach(() => {
   mockUsers.clear();
@@ -160,6 +161,58 @@ test('returns the authenticated profile and persists progress', async () => {
   expect(savedProgress.status).toBe(200);
   expect(savedProgress.body).toEqual(progress);
   expect(loadedProgress.body).toEqual(progress);
+});
+
+test('broadcasts a newly completed reading to friends only once', async () => {
+  const reader = await createUser();
+  const friend = await createUser();
+  await createUser();
+  mockUsers.get(friend.email).friends = [reader.email];
+  const cookie = reader.response.headers['set-cookie'];
+  const sendToUser = jest.spyOn(realtime, 'sendToUser').mockImplementation(() => {});
+  const readingDate = '2026-12-08';
+
+  try {
+    await request(app)
+      .put('/api/progress')
+      .set('Cookie', cookie)
+      .send({ completedDates: [], completedReadings: [], readingDate, streak: 0 });
+    expect(sendToUser).not.toHaveBeenCalled();
+
+    await request(app)
+      .put('/api/progress')
+      .set('Cookie', cookie)
+      .send({
+        completedDates: [readingDate],
+        completedReadings: ['john-1'],
+        readingDate,
+        streak: 1,
+      });
+    expect(sendToUser).toHaveBeenCalledTimes(1);
+    expect(sendToUser).toHaveBeenCalledWith(
+      friend.email,
+      expect.objectContaining({
+        type: 'reading-completed',
+        activity: expect.objectContaining({
+          email: reader.email,
+          readingDate,
+        }),
+      })
+    );
+
+    await request(app)
+      .put('/api/progress')
+      .set('Cookie', cookie)
+      .send({
+        completedDates: [readingDate],
+        completedReadings: ['john-1'],
+        readingDate,
+        streak: 1,
+      });
+    expect(sendToUser).toHaveBeenCalledTimes(1);
+  } finally {
+    sendToUser.mockRestore();
+  }
 });
 
 test('friend requests require authentication and support the request lifecycle', async () => {
