@@ -8,6 +8,7 @@ const realtime = require('./websocket');
 // Application configuration.
 const app = express();
 const authCookieName = 'token';
+const usernamePattern = /^[a-z0-9_]{3,20}$/;
 
 // Middleware parses requests, manages cookies, and serves the React frontend.
 app.use(express.json());
@@ -21,9 +22,16 @@ app.use('/api', apiRouter);
 // Register a new user and immediately authenticate the new account.
 apiRouter.post('/auth/create', async (req, res) => {
   const { email, password } = req.body;
+  const username = normalizeUsername(req.body.username);
 
   if (!email || !password) {
     res.status(400).send({ msg: 'Email and password are required' });
+    return;
+  }
+  if (!usernamePattern.test(username)) {
+    res.status(400).send({
+      msg: 'Username must be 3-20 characters using letters, numbers, or underscores',
+    });
     return;
   }
 
@@ -31,10 +39,23 @@ apiRouter.post('/auth/create', async (req, res) => {
     res.status(409).send({ msg: 'Existing user' });
     return;
   }
+  if (await DB.getUserByUsername(username)) {
+    res.status(409).send({ msg: 'Username is already taken' });
+    return;
+  }
 
-  const user = await createUser(email, password);
+  let user;
+  try {
+    user = await createUser(email, password, username);
+  } catch (error) {
+    if (error.code === 11000) {
+      res.status(409).send({ msg: 'Email or username already exists' });
+      return;
+    }
+    throw error;
+  }
   setAuthCookie(res, user.token);
-  res.send({ email: user.email });
+  res.send({ email: user.email, username: user.username });
 });
 
 // Authenticate an existing user with their email and password.
@@ -47,7 +68,7 @@ apiRouter.post('/auth/login', async (req, res) => {
     user.token = uuid.v4();
     await DB.updateUser(user);
     setAuthCookie(res, user.token);
-    res.send({ email: user.email });
+    res.send({ email: user.email, username: user.username || null });
     return;
   }
 
@@ -67,7 +88,41 @@ apiRouter.delete('/auth/logout', async (req, res) => {
 
 // Protected route used to verify that the current session is authenticated.
 apiRouter.get('/auth/me', verifyAuth, (req, res) => {
-  res.send({ email: req.user.email });
+  res.send({ email: req.user.email, username: req.user.username || null });
+});
+
+apiRouter.put('/auth/username', verifyAuth, async (req, res) => {
+  const username = normalizeUsername(req.body.username);
+  if (!usernamePattern.test(username)) {
+    res.status(400).send({
+      msg: 'Username must be 3-20 characters using letters, numbers, or underscores',
+    });
+    return;
+  }
+  if (req.user.username) {
+    res.status(409).send({ msg: 'Your username has already been set' });
+    return;
+  }
+  if (await DB.getUserByUsername(username)) {
+    res.status(409).send({ msg: 'Username is already taken' });
+    return;
+  }
+
+  try {
+    const result = await DB.setUserUsername(req.user.email, username);
+    if (result.modifiedCount === 0) {
+      res.status(409).send({ msg: 'Your username has already been set' });
+      return;
+    }
+  } catch (error) {
+    if (error.code === 11000) {
+      res.status(409).send({ msg: 'Username is already taken' });
+      return;
+    }
+    throw error;
+  }
+
+  res.send({ email: req.user.email, username });
 });
 
 // Load the authenticated user's reading progress.
@@ -104,6 +159,7 @@ apiRouter.put('/progress', verifyAuth, async (req, res) => {
       progress.streak
     );
     if (activity) {
+      activity.username = req.user.username || null;
       friends.forEach((friendEmail) => {
         realtime.sendToUser(friendEmail, { type: 'reading-completed', activity });
       });
@@ -112,13 +168,13 @@ apiRouter.put('/progress', verifyAuth, async (req, res) => {
   res.send(progress);
 });
 
-// List accepted friends and manage email-based friend requests.
+// List accepted friends and manage friend requests by email or username.
 apiRouter.get('/friends', verifyAuth, async (req, res) => {
-  res.send(await DB.getFriends(req.user.email));
+  res.send(await DB.getFriendProfiles(req.user.email));
 });
 
 apiRouter.get('/friends/requests', verifyAuth, async (req, res) => {
-  res.send(await DB.getFriendRequests(req.user.email));
+  res.send(await DB.getFriendRequestProfiles(req.user.email));
 });
 
 apiRouter.get('/friends/activity', verifyAuth, async (req, res) => {
@@ -130,32 +186,46 @@ apiRouter.get('/friends/unread', verifyAuth, async (req, res) => {
 });
 
 apiRouter.post('/friends/requests', verifyAuth, async (req, res) => {
-  const email = typeof req.body.email === 'string' ? req.body.email.trim() : '';
-  if (!email) {
-    res.status(400).send({ msg: 'A friend email is required' });
-    return;
-  }
-  if (email === req.user.email) {
-    res.status(400).send({ msg: 'You cannot add yourself as a friend' });
+  const identifier = typeof req.body.identifier === 'string'
+    ? req.body.identifier.trim()
+    : typeof req.body.email === 'string'
+      ? req.body.email.trim()
+      : '';
+  if (!identifier) {
+    res.status(400).send({ msg: 'An email or username is required' });
     return;
   }
 
-  const recipient = await findUser('email', email);
+  const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier);
+  const username = normalizeUsername(identifier);
+  const recipient = isEmail
+    ? await findUser('email', identifier)
+    : usernamePattern.test(username)
+      ? await DB.getUserByUsername(username)
+      : null;
   if (!recipient) {
-    res.status(404).send({ msg: 'No account exists with that email' });
+    res.status(404).send({ msg: 'No account exists with that email or username' });
     return;
   }
-  if ((await DB.getFriends(req.user.email)).includes(email)) {
+  if (recipient.email === req.user.email) {
+    res.status(400).send({ msg: 'You cannot add yourself as a friend' });
+    return;
+  }
+  if ((await DB.getFriends(req.user.email)).includes(recipient.email)) {
     res.status(409).send({ msg: 'You are already friends' });
     return;
   }
 
-  const result = await DB.addFriendRequest(email, req.user.email);
+  const result = await DB.addFriendRequest(recipient.email, req.user.email);
   if (result.modifiedCount === 0) {
     res.status(409).send({ msg: 'A friend request is already pending' });
     return;
   }
-  res.status(201).send({ email, status: 'pending' });
+  res.status(201).send({
+    email: recipient.email,
+    username: recipient.username || null,
+    status: 'pending',
+  });
 });
 
 apiRouter.post('/friends/requests/:email/accept', verifyAuth, async (req, res) => {
@@ -294,15 +364,22 @@ async function verifyAuth(req, res, next) {
 }
 
 // Hash a password and create the user's initial session token.
-async function createUser(email, password) {
+async function createUser(email, password, username) {
   const passwordHash = await bcrypt.hash(password, 10);
   const user = {
     email,
+    username,
     password: passwordHash,
     token: uuid.v4(),
   };
   await DB.addUser(user);
   return user;
+}
+
+function normalizeUsername(value) {
+  return typeof value === 'string'
+    ? value.trim().replace(/^@/, '').toLowerCase()
+    : '';
 }
 
 // Find a user by a property such as email or authentication token.

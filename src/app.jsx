@@ -7,6 +7,7 @@ import Tooltip from 'react-bootstrap/Tooltip';
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router-dom';
 import { Home } from './home/home';
 import { Login } from './login/login';
+import { UsernameSetup } from './login/UsernameSetup';
 import { Read } from './read/read';
 import { Library } from './library/library';
 import { Friends } from './friends/friends';
@@ -16,6 +17,7 @@ import { ProgressProvider } from './context/ProgressContext';
 
 export default function App() {
   const [userEmail, setUserEmail] = React.useState(null);
+  const [userName, setUserName] = React.useState(null);
   const [authError, setAuthError] = React.useState('');
 
   React.useEffect(() => {
@@ -31,9 +33,11 @@ export default function App() {
       })
       .then((user) => {
         setUserEmail(user ? user.email : null);
+        setUserName(user && user.username ? user.username : null);
       })
       .catch((error) => {
         setUserEmail(null);
+        setUserName(null);
         setAuthError(error.message);
       });
   }, []);
@@ -45,10 +49,16 @@ export default function App() {
         throw new Error('Logout failed');
       }
       setUserEmail(null);
+      setUserName(null);
       setAuthError('');
     } catch (error) {
       setAuthError(error.message);
     }
+  }
+
+  function handleAuthenticated(email, username) {
+    setUserEmail(email);
+    setUserName(username || null);
   }
 
   return (
@@ -80,13 +90,17 @@ export default function App() {
                 {userEmail ? (
                   <OverlayTrigger
                     placement="bottom"
-                    overlay={<Tooltip id="signed-in-tooltip">Signed in as {userEmail}</Tooltip>}
+                    overlay={(
+                      <Tooltip id="signed-in-tooltip">
+                        {userName ? `Signed in as @${userName}` : 'Choose a username to continue'}
+                      </Tooltip>
+                    )}
                   >
                     <button
                       className="btn btn-link nav-link"
                       type="button"
                       onClick={handleLogout}
-                      aria-label={`Log out from ${userEmail}`}
+                      aria-label={`Log out${userName ? ` as @${userName}` : ''}`}
                     >
                       Log out
                     </button>
@@ -101,18 +115,22 @@ export default function App() {
         </nav>
       </header>
 
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/login" element={<Login onAuthenticated={setUserEmail} />} />
-        <Route path="/read" element={<Read userEmail={userEmail} />} />
-        <Route path="/read/:book/:chapter" element={<Read userEmail={userEmail} />} />
-        <Route path="/library" element={<Library userEmail={userEmail} />} />
-        <Route path="/library/:book" element={<Library userEmail={userEmail} />} />
-        <Route path="/library/:book/:chapter" element={<Library userEmail={userEmail} />} />
-        <Route path="/friends" element={<Friends userEmail={userEmail} />} />
-        <Route path="/about" element={<About />} />
-        <Route path="*" element={<NotFound />} />
-      </Routes>
+      {userEmail && !userName ? (
+        <UsernameSetup onUsernameSaved={setUserName} />
+      ) : (
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/login" element={<Login onAuthenticated={handleAuthenticated} />} />
+          <Route path="/read" element={<Read userEmail={userEmail} />} />
+          <Route path="/read/:book/:chapter" element={<Read userEmail={userEmail} />} />
+          <Route path="/library" element={<Library userEmail={userEmail} />} />
+          <Route path="/library/:book" element={<Library userEmail={userEmail} />} />
+          <Route path="/library/:book/:chapter" element={<Library userEmail={userEmail} />} />
+          <Route path="/friends" element={<Friends userEmail={userEmail} userName={userName} />} />
+          <Route path="/about" element={<About />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      )}
           
       <footer className="py-3 text-white-50">
         <div className="container page-shell d-flex justify-content-between">

@@ -88,7 +88,9 @@ export function ChapterReader({
         if (cancelled) return;
         setFriends(loadedFriends);
         setSelectedFriendEmail((currentEmail) => (
-          loadedFriends.includes(currentEmail) ? currentEmail : loadedFriends[0] || ''
+          loadedFriends.some((friend) => friend.email === currentEmail)
+            ? currentEmail
+            : loadedFriends[0]?.email || ''
         ));
         setShareError('');
       })
@@ -231,7 +233,11 @@ export function ChapterReader({
                           onChange={(event) => setSelectedFriendEmail(event.target.value)}
                           required
                         >
-                          {friends.map((email) => <option key={email} value={email}>{email}</option>)}
+                          {friends.map((friend) => (
+                            <option key={friend.email} value={friend.email}>
+                              {friend.username ? `@${friend.username}` : friend.email}
+                            </option>
+                          ))}
                         </select>
                         <button className="btn btn-primary" type="submit">Share verse</button>
                       </div>

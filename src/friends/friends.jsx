@@ -35,10 +35,14 @@ function mergeActivities(currentActivities, loadedActivities) {
     .slice(0, 5);
 }
 
-export function Friends({ userEmail }) {
+function getProfileDisplayName(profile) {
+  return profile.username ? `@${profile.username}` : profile.email;
+}
+
+export function Friends({ userEmail, userName }) {
   const [friends, setFriends] = useState([]);
   const [requests, setRequests] = useState([]);
-  const [newFriendEmail, setNewFriendEmail] = useState('');
+  const [newFriendIdentifier, setNewFriendIdentifier] = useState('');
   const [selectedFriendEmail, setSelectedFriendEmail] = useState('');
   const [messages, setMessages] = useState([]);
   const [activities, setActivities] = useState([]);
@@ -55,6 +59,10 @@ export function Friends({ userEmail }) {
   const friendTypingTimeoutRef = useRef(null);
   const typingActiveRef = useRef(false);
   const lastTypingSentAtRef = useRef(0);
+  const selectedFriend = friends.find((friend) => friend.email === selectedFriendEmail);
+  const selectedFriendName = selectedFriend
+    ? getProfileDisplayName(selectedFriend)
+    : selectedFriendEmail;
 
   function sendTypingStatus(isTyping) {
     const socket = socketRef.current;
@@ -424,32 +432,38 @@ export function Friends({ userEmail }) {
       const response = await fetch('/api/friends/requests', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: newFriendEmail }),
+        body: JSON.stringify({ identifier: newFriendIdentifier }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.msg || 'Unable to send friend request');
 
-      setNewFriendEmail('');
-      setNotice(`Friend request sent to ${result.email}.`);
+      setNewFriendIdentifier('');
+      setNotice(`Friend request sent to ${getProfileDisplayName(result)}.`);
     } catch (requestError) {
       setError(requestError.message);
     }
   }
 
-  async function acceptFriendRequest(email) {
+  async function acceptFriendRequest(request) {
     setError('');
     setNotice('');
 
     try {
       const response = await fetch(
-        `/api/friends/requests/${encodeURIComponent(email)}/accept`,
+        `/api/friends/requests/${encodeURIComponent(request.email)}/accept`,
         { method: 'POST' }
       );
       const result = await response.json();
       if (!response.ok) throw new Error(result.msg || 'Unable to accept friend request');
 
-      setRequests((currentRequests) => currentRequests.filter((request) => request !== email));
-      setFriends((currentFriends) => [...currentFriends, email].sort());
+      setRequests((currentRequests) => (
+        currentRequests.filter((currentRequest) => currentRequest.email !== request.email)
+      ));
+      setFriends((currentFriends) => (
+        [...currentFriends, request].sort((first, second) => (
+          getProfileDisplayName(first).localeCompare(getProfileDisplayName(second))
+        ))
+      ));
     } catch (requestError) {
       setError(requestError.message);
     }
@@ -518,14 +532,17 @@ export function Friends({ userEmail }) {
             {notice && <p className="text-success" role="status">{notice}</p>}
 
             <form className="dm-invite-form mb-4" onSubmit={sendFriendRequest}>
-              <label className="form-label" htmlFor="friend-email">Invite by account email</label>
+              <label className="form-label" htmlFor="friend-identifier">
+                Find friends by email or username
+              </label>
               <div className="input-group">
                 <input
                   className="form-control"
-                  id="friend-email"
-                  type="email"
-                  value={newFriendEmail}
-                  onChange={(event) => setNewFriendEmail(event.target.value)}
+                  id="friend-identifier"
+                  type="text"
+                  placeholder="name@example.com or username"
+                  value={newFriendIdentifier}
+                  onChange={(event) => setNewFriendIdentifier(event.target.value)}
                   required
                 />
                 <button className="btn btn-primary" type="submit">Send request</button>
@@ -538,16 +555,16 @@ export function Friends({ userEmail }) {
                 <p>No pending requests.</p>
               ) : (
                 <ul className="list-group mb-4">
-                  {requests.map((email) => (
+                  {requests.map((request) => (
                     <li
                       className="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2"
-                      key={email}
+                      key={request.email}
                     >
-                      <span>{email}</span>
+                      <span>{getProfileDisplayName(request)}</span>
                       <button
                         className="btn btn-outline-primary btn-sm"
                         type="button"
-                        onClick={() => acceptFriendRequest(email)}
+                        onClick={() => acceptFriendRequest(request)}
                       >
                         Accept
                       </button>
@@ -569,35 +586,35 @@ export function Friends({ userEmail }) {
                   </p>
                 ) : (
                   <nav className="dm-contact-list" aria-label="Friend conversations">
-                    {friends.map((email) => (
-                      <button
-                        className={`dm-contact ${
-                          selectedFriendEmail === email ? 'dm-contact-active' : ''
-                        }`}
-                        type="button"
-                        key={email}
-                        onClick={() => openConversation(email)}
-                        aria-pressed={selectedFriendEmail === email}
-                        aria-label={`Open conversation with ${email}`}
-                      >
-                        <span className="dm-avatar" aria-hidden="true">
-                          {email.charAt(0).toUpperCase()}
-                        </span>
-                        <span className="dm-contact-copy">
-                          <span className="dm-contact-name">{email}</span>
-                          <span className="dm-contact-preview">
-                            {(unreadCounts[email] || 0) > 0
-                              ? `${unreadCounts[email]} unread messages`
-                              : 'Direct message'}
+                    {friends.map((friend) => {
+                      const displayName = getProfileDisplayName(friend);
+                      const unreadCount = unreadCounts[friend.email] || 0;
+                      return (
+                        <button
+                          className={`dm-contact ${
+                            selectedFriendEmail === friend.email ? 'dm-contact-active' : ''
+                          }`}
+                          type="button"
+                          key={friend.email}
+                          onClick={() => openConversation(friend.email)}
+                          aria-pressed={selectedFriendEmail === friend.email}
+                          aria-label={`Open conversation with ${displayName}`}
+                        >
+                          <span className="dm-avatar" aria-hidden="true">
+                            {(friend.username || friend.email).charAt(0).toUpperCase()}
                           </span>
-                        </span>
-                        {(unreadCounts[email] || 0) > 0 && (
-                          <span className="dm-unread-badge">
-                            {unreadCounts[email]} unread
+                          <span className="dm-contact-copy">
+                            <span className="dm-contact-name">{displayName}</span>
+                            <span className="dm-contact-preview">
+                              {unreadCount > 0 ? `${unreadCount} unread messages` : 'Direct message'}
+                            </span>
                           </span>
-                        )}
-                      </button>
-                    ))}
+                          {unreadCount > 0 && (
+                            <span className="dm-unread-badge">{unreadCount} unread</span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </nav>
                 )}
               </aside>
@@ -609,17 +626,17 @@ export function Friends({ userEmail }) {
                 >
                   <header className="dm-conversation-header">
                     <span className="dm-avatar dm-avatar-large" aria-hidden="true">
-                      {selectedFriendEmail.charAt(0).toUpperCase()}
+                      {(selectedFriend?.username || selectedFriendEmail).charAt(0).toUpperCase()}
                     </span>
                     <div className="dm-conversation-person">
                       <h3 id="conversation-heading">
-                        Conversation with {selectedFriendEmail}
+                        Conversation with {selectedFriendName}
                       </h3>
                       <p>Direct message</p>
                     </div>
                     {friendTyping && (
                       <p className="dm-typing-indicator" role="status">
-                        {selectedFriendEmail} is typing...
+                        {selectedFriendName} is typing...
                       </p>
                     )}
                   </header>
@@ -645,7 +662,7 @@ export function Friends({ userEmail }) {
                             >
                               <div className="dm-message-bubble">
                                 <span className="dm-message-author">
-                                  {isOutgoing ? 'You' : message.senderEmail}
+                                  {isOutgoing ? (userName ? `@${userName}` : 'You') : selectedFriendName}
                                 </span>
                                 {message.kind === 'verse' && message.verse ? (
                                   <blockquote className="dm-shared-verse">
@@ -718,7 +735,10 @@ export function Friends({ userEmail }) {
                 <ul className="list-group" aria-live="polite">
                   {activities.map((activity) => (
                     <li className="list-group-item" key={activity.id}>
-                      <strong>{activity.email}</strong> completed the reading for {activity.readingDate}.
+                      <strong>
+                        {activity.username ? `@${activity.username}` : activity.email}
+                      </strong>{' '}
+                      completed the reading for {activity.readingDate}.
                       {Number.isSafeInteger(activity.streak) && activity.streak >= 0 && (
                         <small className="d-block text-secondary">
                           Streak: {activity.streak} {activity.streak === 1 ? 'day' : 'days'}

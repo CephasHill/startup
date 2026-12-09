@@ -37,14 +37,16 @@ async function mockWebSocket(page) {
 
 test('reader can open a friend conversation and send a message', async ({ page }) => {
   const userEmail = 'reader@example.test';
+  const userName = 'reader';
   const friendEmail = 'friend@example.test';
+  const friendUserName = 'friend';
   const messageText = 'I noticed something interesting in this chapter.';
 
   await mockWebSocket(page);
   await page.route('**/api/auth/me', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: JSON.stringify({ email: userEmail }),
+    body: JSON.stringify({ email: userEmail, username: userName }),
   }));
   await page.route('**/api/progress', (route) => route.fulfill({
     status: 200,
@@ -54,7 +56,7 @@ test('reader can open a friend conversation and send a message', async ({ page }
   await page.route('**/api/friends', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: JSON.stringify([friendEmail]),
+    body: JSON.stringify([{ email: friendEmail, username: friendUserName }]),
   }));
   await page.route('**/api/friends/requests', (route) => route.fulfill({
     status: 200,
@@ -67,6 +69,7 @@ test('reader can open a friend conversation and send a message', async ({ page }
     body: JSON.stringify([{
       id: 'saved-activity-1',
       email: friendEmail,
+      username: friendUserName,
       readingDate: '2026-12-07',
       completedAt: new Date().toISOString(),
       streak: 4,
@@ -119,7 +122,7 @@ test('reader can open a friend conversation and send a message', async ({ page }
   await page.goto('/friends');
   await expect(page.getByText('Live messages connected.')).toBeVisible();
   await expect(page.getByText(
-    `${friendEmail} completed the reading for 2026-12-07.`
+    `@${friendUserName} completed the reading for 2026-12-07.`
   )).toBeVisible();
   await expect(page.getByText('Streak: 4 days')).toBeVisible();
   await expect(page.getByText('2 unread', { exact: true })).toBeVisible();
@@ -147,10 +150,10 @@ test('reader can open a friend conversation and send a message', async ({ page }
   });
   await expect(page.getByText('An unexpected live update was received.')).toHaveCount(0);
   await page.getByRole('button', {
-    name: `Open conversation with ${friendEmail}`,
+    name: `Open conversation with @${friendUserName}`,
   }).click();
   await expect(page.getByRole('heading', {
-    name: `Conversation with ${friendEmail}`,
+    name: `Conversation with @${friendUserName}`,
   })).toBeVisible();
   await expect(page.getByText('3 unread', { exact: true })).toBeHidden();
   await expect(page.getByText(
@@ -171,7 +174,7 @@ test('reader can open a friend conversation and send a message', async ({ page }
       isTyping: true,
     });
   });
-  await expect(page.getByText(`${friendEmail} is typing...`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`@${friendUserName} is typing...`, { exact: true })).toBeVisible();
   await page.evaluate(() => {
     window.__ntConnectSocket.emitMessage({
       type: 'typing',
@@ -180,7 +183,7 @@ test('reader can open a friend conversation and send a message', async ({ page }
       isTyping: false,
     });
   });
-  await expect(page.getByText(`${friendEmail} is typing...`, { exact: true })).toBeHidden();
+  await expect(page.getByText(`@${friendUserName} is typing...`, { exact: true })).toBeHidden();
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.__ntSentMessages)).toContainEqual({
     type: 'typing',
@@ -219,6 +222,7 @@ test('reader can open a friend conversation and send a message', async ({ page }
       activity: {
         id: 'friend@example.test:2026-12-08',
         email: 'friend@example.test',
+        username: 'friend',
         readingDate: '2026-12-08',
         completedAt: new Date().toISOString(),
         streak: 5,
@@ -226,7 +230,7 @@ test('reader can open a friend conversation and send a message', async ({ page }
     });
   });
   await expect(page.getByText(
-    'friend@example.test completed the reading for 2026-12-08.'
+    '@friend completed the reading for 2026-12-08.'
   )).toBeVisible();
   await expect(page.getByText('Streak: 5 days')).toBeVisible();
 
@@ -246,7 +250,7 @@ test('reader can share a selected verse from the library', async ({ page }) => {
   await page.route('**/api/auth/me', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: JSON.stringify({ email: userEmail }),
+    body: JSON.stringify({ email: userEmail, username: 'reader' }),
   }));
   await page.route('**/api/progress', (route) => route.fulfill({
     status: 200,
@@ -256,7 +260,7 @@ test('reader can share a selected verse from the library', async ({ page }) => {
   await page.route('**/api/friends', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: JSON.stringify([friendEmail]),
+    body: JSON.stringify([{ email: friendEmail, username: 'friend' }]),
   }));
   await page.route('**/api/friends/*/messages', async (route) => {
     submittedMessage = route.request().postDataJSON();
@@ -280,6 +284,7 @@ test('reader can share a selected verse from the library', async ({ page }) => {
   await expect(sharePanel).toBeVisible();
   const note = 'I like how this introduces the main idea.';
   await page.getByLabel('Add a note (optional)').fill(note);
+  await expect(page.getByLabel('Share with friend').locator('option')).toHaveText('@friend');
   await page.getByLabel('Share with friend').selectOption(friendEmail);
   await page.getByRole('button', { name: 'Share verse' }).click();
 

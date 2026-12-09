@@ -15,6 +15,13 @@ const readingActivityCollection = db.collection('readingActivity');
 async function testConnection() {
   await db.command({ ping: 1 });
   await userCollection.createIndex({ email: 1 }, { unique: true });
+  await userCollection.createIndex(
+    { username: 1 },
+    {
+      unique: true,
+      partialFilterExpression: { username: { $type: 'string' } },
+    }
+  );
   await messageCollection.createIndex({ senderEmail: 1, recipientEmail: 1, sentAt: -1 });
   await messageCollection.createIndex({ recipientEmail: 1, senderEmail: 1, sentAt: -1 });
   await messageCollection.createIndex({ recipientEmail: 1, readAt: 1, senderEmail: 1 });
@@ -30,6 +37,10 @@ function getUser(email) {
   return userCollection.findOne({ email });
 }
 
+function getUserByUsername(username) {
+  return userCollection.findOne({ username });
+}
+
 function getUserByToken(token) {
   return userCollection.findOne({ token });
 }
@@ -42,6 +53,19 @@ function updateUser(user) {
   return userCollection.updateOne(
     { email: user.email },
     { $set: { token: user.token } }
+  );
+}
+
+function setUserUsername(email, username) {
+  return userCollection.updateOne(
+    {
+      email,
+      $or: [
+        { username: { $exists: false } },
+        { username: null },
+      ],
+    },
+    { $set: { username } }
   );
 }
 
@@ -76,20 +100,45 @@ async function getFriends(email) {
   ])).filter((friendEmail) => friendEmail !== email).sort();
 }
 
+async function getFriendProfiles(email) {
+  const friendEmails = await getFriends(email);
+  if (friendEmails.length === 0) return [];
+
+  const profiles = await userCollection.find(
+    { email: { $in: friendEmails } },
+    { projection: { email: 1, username: 1, _id: 0 } }
+  ).toArray();
+  const profilesByEmail = new Map(profiles.map((profile) => [profile.email, profile]));
+  return friendEmails.map((friendEmail) => ({
+    email: friendEmail,
+    username: profilesByEmail.get(friendEmail)?.username || null,
+  }));
+}
+
 async function getFriendActivity(email) {
   const friends = await getFriends(email);
   if (friends.length === 0) return [];
 
-  const activities = await readingActivityCollection.find({
-    readerEmail: { $in: friends },
-  })
-    .sort({ completedAt: -1 })
-    .limit(25)
-    .toArray();
+  const [activities, profiles] = await Promise.all([
+    readingActivityCollection.find({
+      readerEmail: { $in: friends },
+    })
+      .sort({ completedAt: -1 })
+      .limit(25)
+      .toArray(),
+    userCollection.find(
+      { email: { $in: friends } },
+      { projection: { email: 1, username: 1, _id: 0 } }
+    ).toArray(),
+  ]);
+  const usernamesByEmail = new Map(
+    profiles.map((profile) => [profile.email, profile.username || null])
+  );
 
   return activities.map((activity) => ({
     id: activity._id.toString(),
     email: activity.readerEmail,
+    username: usernamesByEmail.get(activity.readerEmail) || null,
     readingDate: activity.readingDate,
     completedAt: activity.completedAt,
     streak: activity.streak,
@@ -124,6 +173,21 @@ async function getFriendRequests(email) {
     { projection: { friendRequests: 1, _id: 0 } }
   );
   return user && Array.isArray(user.friendRequests) ? user.friendRequests : [];
+}
+
+async function getFriendRequestProfiles(email) {
+  const requesterEmails = await getFriendRequests(email);
+  if (requesterEmails.length === 0) return [];
+
+  const profiles = await userCollection.find(
+    { email: { $in: requesterEmails } },
+    { projection: { email: 1, username: 1, _id: 0 } }
+  ).toArray();
+  const profilesByEmail = new Map(profiles.map((profile) => [profile.email, profile]));
+  return requesterEmails.map((requesterEmail) => ({
+    email: requesterEmail,
+    username: profilesByEmail.get(requesterEmail)?.username || null,
+  }));
 }
 
 function addFriendRequest(recipientEmail, requesterEmail) {
@@ -229,15 +293,19 @@ async function addMessage(senderEmail, recipientEmail, content) {
 module.exports = {
   testConnection,
   getUser,
+  getUserByUsername,
   getUserByToken,
   addUser,
   updateUser,
+  setUserUsername,
   updateUserRemoveAuth,
   updateProgress,
   getFriends,
+  getFriendProfiles,
   getFriendActivity,
   addReadingActivity,
   getFriendRequests,
+  getFriendRequestProfiles,
   addFriendRequest,
   acceptFriendRequest,
   areFriends,

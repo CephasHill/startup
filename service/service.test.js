@@ -9,6 +9,9 @@ const mockReadingActivities = [];
 
 jest.mock('./database', () => ({
   getUser: jest.fn(async (email) => mockUsers.get(email) || null),
+  getUserByUsername: jest.fn(async (username) => (
+    Array.from(mockUsers.values()).find((user) => user.username === username) || null
+  )),
   getUserByToken: jest.fn(async (token) => (
     Array.from(mockUsers.values()).find((user) => user.token === token) || null
   )),
@@ -18,6 +21,17 @@ jest.mock('./database', () => ({
   updateUser: jest.fn(async (user) => {
     const storedUser = mockUsers.get(user.email);
     if (storedUser) storedUser.token = user.token;
+  }),
+  setUserUsername: jest.fn(async (email, username) => {
+    const storedUser = mockUsers.get(email);
+    if (!storedUser || storedUser.username) return { modifiedCount: 0 };
+    if (Array.from(mockUsers.values()).some((user) => user.username === username)) {
+      const error = new Error('Duplicate username');
+      error.code = 11000;
+      throw error;
+    }
+    storedUser.username = username;
+    return { modifiedCount: 1 };
   }),
   updateUserRemoveAuth: jest.fn(async (email) => {
     const storedUser = mockUsers.get(email);
@@ -52,8 +66,27 @@ jest.mock('./database', () => ({
       .filter((friendEmail) => friendEmail !== email)
       .sort();
   }),
+  getFriendProfiles: jest.fn(async (email) => {
+    const ownFriends = mockUsers.get(email).friends || [];
+    const acceptedBy = Array.from(mockUsers.values())
+      .filter((user) => (user.friends || []).includes(email))
+      .map((user) => user.email);
+    return Array.from(new Set([...ownFriends, ...acceptedBy]))
+      .filter((friendEmail) => friendEmail !== email)
+      .sort()
+      .map((friendEmail) => ({
+        email: friendEmail,
+        username: mockUsers.get(friendEmail).username || null,
+      }));
+  }),
   getFriendRequests: jest.fn(async (email) => (
     mockUsers.get(email).friendRequests || []
+  )),
+  getFriendRequestProfiles: jest.fn(async (email) => (
+    (mockUsers.get(email).friendRequests || []).map((requesterEmail) => ({
+      email: requesterEmail,
+      username: mockUsers.get(requesterEmail).username || null,
+    }))
   )),
   getFriendActivity: jest.fn(async (email) => {
     const ownFriends = mockUsers.get(email).friends || [];
@@ -63,6 +96,10 @@ jest.mock('./database', () => ({
     const friendEmails = new Set([...ownFriends, ...acceptedBy]);
     return mockReadingActivities
       .filter((activity) => friendEmails.has(activity.email))
+      .map((activity) => ({
+        ...activity,
+        username: mockUsers.get(activity.email).username || null,
+      }))
       .sort((first, second) => second.completedAt - first.completedAt);
   }),
   addFriendRequest: jest.fn(async (recipientEmail, requesterEmail) => {
@@ -153,9 +190,11 @@ beforeEach(() => {
 });
 
 function getCredentials() {
+  const username = randomUUID().replace(/-/g, '').slice(0, 12);
   return {
     email: `test-${randomUUID()}@example.test`,
     password: 'a-test-password',
+    username: `reader_${username}`,
   };
 }
 
@@ -176,11 +215,37 @@ test('creates an account and rejects duplicate registration', async () => {
   const { email, password, response } = await createUser();
 
   expect(response.status).toBe(200);
-  expect(response.body).toEqual({ email });
+  expect(response.body).toEqual({ email, username: expect.any(String) });
   expect(response.headers['set-cookie'][0]).toMatch(/token=.*HttpOnly/);
 
-  const duplicate = await request(app).post('/api/auth/create').send({ email, password });
+  const duplicate = await request(app).post('/api/auth/create').send({
+    email,
+    password,
+    username: 'different_name',
+  });
   expect(duplicate.status).toBe(409);
+});
+
+test('requires a valid unique username when creating an account', async () => {
+  const credentials = getCredentials();
+  const missingUsername = await request(app)
+    .post('/api/auth/create')
+    .send({ email: credentials.email, password: credentials.password });
+  expect(missingUsername.status).toBe(400);
+
+  const invalidUsername = await request(app)
+    .post('/api/auth/create')
+    .send({ ...credentials, username: 'no spaces' });
+  expect(invalidUsername.status).toBe(400);
+
+  const existingUser = await createUser();
+  const duplicateUsername = await request(app)
+    .post('/api/auth/create')
+    .send({
+      ...getCredentials(),
+      username: existingUser.username.toUpperCase(),
+    });
+  expect(duplicateUsername.status).toBe(409);
 });
 
 test('authenticates valid credentials and rejects an invalid password', async () => {
@@ -188,7 +253,7 @@ test('authenticates valid credentials and rejects an invalid password', async ()
 
   const login = await request(app).post('/api/auth/login').send({ email, password });
   expect(login.status).toBe(200);
-  expect(login.body).toEqual({ email });
+  expect(login.body).toEqual({ email, username: expect.any(String) });
   expect(login.headers['set-cookie'][0]).toMatch(/token=.*HttpOnly/);
 
   const invalidLogin = await request(app)
@@ -202,11 +267,13 @@ test('requires authentication for profile and progress endpoints', async () => {
   const progress = await request(app).get('/api/progress');
   const activity = await request(app).get('/api/friends/activity');
   const unread = await request(app).get('/api/friends/unread');
+  const username = await request(app).put('/api/auth/username').send({ username: 'reader' });
 
   expect(profile.status).toBe(401);
   expect(progress.status).toBe(401);
   expect(activity.status).toBe(401);
   expect(unread.status).toBe(401);
+  expect(username.status).toBe(401);
 });
 
 test('returns the authenticated profile and persists progress', async () => {
@@ -215,7 +282,7 @@ test('returns the authenticated profile and persists progress', async () => {
 
   const profile = await request(app).get('/api/auth/me').set('Cookie', cookie);
   expect(profile.status).toBe(200);
-  expect(profile.body).toEqual({ email });
+  expect(profile.body).toEqual({ email, username: expect.any(String) });
 
   const progress = { completedReadings: ['matthew-1'], streak: 1 };
   const savedProgress = await request(app)
@@ -311,14 +378,20 @@ test('friend requests require authentication and support the request lifecycle',
   const sent = await request(app)
     .post('/api/friends/requests')
     .set('Cookie', requesterCookie)
-    .send({ email: recipient.email });
+    .send({ identifier: `@${recipient.username.toUpperCase()}` });
   expect(sent.status).toBe(201);
-  expect(sent.body).toEqual({ email: recipient.email, status: 'pending' });
+  expect(sent.body).toEqual({
+    email: recipient.email,
+    username: recipient.username,
+    status: 'pending',
+  });
 
   const incoming = await request(app)
     .get('/api/friends/requests')
     .set('Cookie', recipientCookie);
-  expect(incoming.body).toEqual([requester.email]);
+  expect(incoming.body).toEqual([
+    { email: requester.email, username: requester.username },
+  ]);
 
   const accepted = await request(app)
     .post(`/api/friends/requests/${encodeURIComponent(requester.email)}/accept`)
@@ -331,8 +404,44 @@ test('friend requests require authentication and support the request lifecycle',
   const recipientFriends = await request(app)
     .get('/api/friends')
     .set('Cookie', recipientCookie);
-  expect(requesterFriends.body).toEqual([recipient.email]);
-  expect(recipientFriends.body).toEqual([requester.email]);
+  expect(requesterFriends.body).toEqual([
+    { email: recipient.email, username: recipient.username },
+  ]);
+  expect(recipientFriends.body).toEqual([
+    { email: requester.email, username: requester.username },
+  ]);
+});
+
+test('existing accounts can claim a unique username once', async () => {
+  const existingUser = await createUser();
+  const otherUser = await createUser();
+  const cookie = existingUser.response.headers['set-cookie'];
+  delete mockUsers.get(existingUser.email).username;
+
+  const missingProfile = await request(app).get('/api/auth/me').set('Cookie', cookie);
+  expect(missingProfile.body).toEqual({ email: existingUser.email, username: null });
+
+  const claimed = await request(app)
+    .put('/api/auth/username')
+    .set('Cookie', cookie)
+    .send({ username: `@${otherUser.username.toUpperCase()}` });
+  expect(claimed.status).toBe(409);
+
+  const setUsername = await request(app)
+    .put('/api/auth/username')
+    .set('Cookie', cookie)
+    .send({ username: 'New_Reader' });
+  expect(setUsername.status).toBe(200);
+  expect(setUsername.body).toEqual({
+    email: existingUser.email,
+    username: 'new_reader',
+  });
+
+  const changedUsername = await request(app)
+    .put('/api/auth/username')
+    .set('Cookie', cookie)
+    .send({ username: 'another_reader' });
+  expect(changedUsername.status).toBe(409);
 });
 
 test('friend requests reject self-adds, unknown accounts, and duplicates', async () => {
@@ -343,7 +452,12 @@ test('friend requests reject self-adds, unknown accounts, and duplicates', async
     .post('/api/friends/requests')
     .set('Cookie', cookie)
     .send({ email: requester.email });
+  const selfUsernameRequest = await request(app)
+    .post('/api/friends/requests')
+    .set('Cookie', cookie)
+    .send({ identifier: `@${requester.username}` });
   expect(selfRequest.status).toBe(400);
+  expect(selfUsernameRequest.status).toBe(400);
 
   const missingAccount = await request(app)
     .post('/api/friends/requests')
