@@ -9,6 +9,17 @@ function mergeMessages(currentMessages, loadedMessages) {
     .sort((first, second) => new Date(first.sentAt) - new Date(second.sentAt));
 }
 
+async function markConversationRead(friendEmail) {
+  const response = await fetch(
+    `/api/friends/${encodeURIComponent(friendEmail)}/read`,
+    { method: 'PUT' }
+  );
+  if (!response.ok) {
+    const result = await response.json();
+    throw new Error(result.msg || 'Unable to mark messages as read');
+  }
+}
+
 function mergeActivities(currentActivities, loadedActivities) {
   const activitiesById = new Map();
   [...loadedActivities, ...currentActivities].forEach((activity) => {
@@ -26,6 +37,7 @@ export function Friends({ userEmail }) {
   const [selectedFriendEmail, setSelectedFriendEmail] = useState('');
   const [messages, setMessages] = useState([]);
   const [activities, setActivities] = useState([]);
+  const [unreadCounts, setUnreadCounts] = useState({});
   const [messageText, setMessageText] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -39,6 +51,7 @@ export function Friends({ userEmail }) {
     setMessages([]);
     setMessageText('');
     setActivities([]);
+    setUnreadCounts({});
     if (!userEmail) {
       setFriends([]);
       setRequests([]);
@@ -50,23 +63,29 @@ export function Friends({ userEmail }) {
       fetch('/api/friends'),
       fetch('/api/friends/requests'),
       fetch('/api/friends/activity'),
+      fetch('/api/friends/unread'),
     ])
-      .then(async ([friendsResponse, requestsResponse, activityResponse]) => {
-        if (!friendsResponse.ok || !requestsResponse.ok || !activityResponse.ok) {
+      .then(async ([friendsResponse, requestsResponse, activityResponse, unreadResponse]) => {
+        if (!friendsResponse.ok || !requestsResponse.ok ||
+            !activityResponse.ok || !unreadResponse.ok) {
           throw new Error('Unable to load your Friends page data');
         }
         return Promise.all([
           friendsResponse.json(),
           requestsResponse.json(),
           activityResponse.json(),
+          unreadResponse.json(),
         ]);
       })
-      .then(([loadedFriends, loadedRequests, loadedActivities]) => {
+      .then(([loadedFriends, loadedRequests, loadedActivities, loadedUnread]) => {
         if (cancelled) return;
         setFriends(loadedFriends);
         setRequests(loadedRequests);
         setActivities((currentActivities) => (
           mergeActivities(currentActivities, loadedActivities)
+        ));
+        setUnreadCounts(Object.fromEntries(
+          loadedUnread.map(({ friendEmail, count }) => [friendEmail, count])
         ));
         setError('');
       })
@@ -121,6 +140,36 @@ export function Friends({ userEmail }) {
             .catch((activityError) => {
               if (!stopped) setError(activityError.message);
             });
+          fetch('/api/friends/unread')
+            .then(async (response) => {
+              const result = await response.json();
+              if (!response.ok) {
+                throw new Error(result.msg || 'Unable to refresh unread messages');
+              }
+              return result;
+            })
+            .then((loadedUnread) => {
+              if (!stopped) {
+                const refreshedCounts = Object.fromEntries(
+                  loadedUnread.map(({ friendEmail, count }) => [friendEmail, count])
+                );
+                const openFriendEmail = selectedFriendEmailRef.current;
+                setUnreadCounts((currentCounts) => {
+                  const mergedCounts = { ...refreshedCounts };
+                  Object.keys(currentCounts).forEach((friendEmail) => {
+                    mergedCounts[friendEmail] = Math.max(
+                      mergedCounts[friendEmail] || 0,
+                      currentCounts[friendEmail]
+                    );
+                  });
+                  if (openFriendEmail) mergedCounts[openFriendEmail] = 0;
+                  return mergedCounts;
+                });
+              }
+            })
+            .catch((unreadError) => {
+              if (!stopped) setError(unreadError.message);
+            });
         }
         const friendEmail = selectedFriendEmailRef.current;
         if (reconnecting && friendEmail) {
@@ -135,6 +184,15 @@ export function Friends({ userEmail }) {
                 setMessages((currentMessages) => (
                   mergeMessages(currentMessages, loadedMessages)
                 ));
+              }
+              return markConversationRead(friendEmail);
+            })
+            .then(() => {
+              if (!stopped) {
+                setUnreadCounts((currentCounts) => ({
+                  ...currentCounts,
+                  [friendEmail]: 0,
+                }));
               }
             })
             .catch((refreshError) => {
@@ -170,15 +228,30 @@ export function Friends({ userEmail }) {
         }
 
         const message = payload.message;
-        if (message.recipientEmail !== userEmail ||
-            message.senderEmail !== selectedFriendEmailRef.current) {
-          return;
+        if (message.recipientEmail !== userEmail) return;
+        if (message.senderEmail === selectedFriendEmailRef.current) {
+          setMessages((currentMessages) => (
+            currentMessages.some((currentMessage) => currentMessage.id === message.id)
+              ? currentMessages
+              : [...currentMessages, message]
+          ));
+          markConversationRead(message.senderEmail)
+            .then(() => {
+              if (stopped) return;
+              setUnreadCounts((currentCounts) => ({
+                ...currentCounts,
+                [message.senderEmail]: 0,
+              }));
+            })
+            .catch((readError) => {
+              if (!stopped) setError(readError.message);
+            });
+        } else {
+          setUnreadCounts((currentCounts) => ({
+            ...currentCounts,
+            [message.senderEmail]: (currentCounts[message.senderEmail] || 0) + 1,
+          }));
         }
-        setMessages((currentMessages) => (
-          currentMessages.some((currentMessage) => currentMessage.id === message.id)
-            ? currentMessages
-            : [...currentMessages, message]
-        ));
       });
       socket.addEventListener('error', () => {
         if (!stopped) setLiveStatus('reconnecting');
@@ -225,7 +298,17 @@ export function Friends({ userEmail }) {
         return result;
       })
       .then((loadedMessages) => {
-        if (!cancelled) setMessages(loadedMessages);
+        if (cancelled) return undefined;
+        setMessages(loadedMessages);
+        return markConversationRead(selectedFriendEmail);
+      })
+      .then(() => {
+        if (!cancelled) {
+          setUnreadCounts((currentCounts) => ({
+            ...currentCounts,
+            [selectedFriendEmail]: 0,
+          }));
+        }
       })
       .catch((messageError) => {
         if (!cancelled) setError(messageError.message);
@@ -389,6 +472,11 @@ export function Friends({ userEmail }) {
                       key={email}
                     >
                       <span>{email}</span>
+                      {(unreadCounts[email] || 0) > 0 && (
+                        <span className="badge text-bg-primary">
+                          {unreadCounts[email]} unread
+                        </span>
+                      )}
                       <button
                         className="btn btn-outline-primary btn-sm"
                         type="button"

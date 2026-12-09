@@ -70,6 +70,15 @@ test('reader can open a friend conversation and send a message', async ({ page }
       streak: 4,
     }]),
   }));
+  await page.route('**/api/friends/unread', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify([{ friendEmail, count: 2 }]),
+  }));
+  await page.route('**/api/friends/*/read', (route) => route.fulfill({
+    status: 204,
+    body: '',
+  }));
   await page.route('**/api/friends/*/messages', async (route) => {
     if (route.request().method() === 'GET') {
       await route.fulfill({
@@ -111,10 +120,26 @@ test('reader can open a friend conversation and send a message', async ({ page }
     `${friendEmail} completed the reading for 2026-12-07.`
   )).toBeVisible();
   await expect(page.getByText('Streak: 4 days')).toBeVisible();
+  await expect(page.getByText('2 unread')).toBeVisible();
+  await page.evaluate(() => {
+    window.__ntConnectSocket.emitMessage({
+      type: 'message',
+      message: {
+        id: 'unread-live-message',
+        senderEmail: 'friend@example.test',
+        recipientEmail: 'reader@example.test',
+        kind: 'text',
+        text: 'A new thought while the conversation is closed.',
+        sentAt: new Date().toISOString(),
+      },
+    });
+  });
+  await expect(page.getByText('3 unread')).toBeVisible();
   await page.getByRole('button', { name: 'Message' }).click();
   await expect(page.getByRole('heading', {
     name: `Conversation with ${friendEmail}`,
   })).toBeVisible();
+  await expect(page.getByText('3 unread')).toBeHidden();
   await expect(page.getByText(
     'This reminds me of the opening of Genesis.'
   )).toBeVisible();

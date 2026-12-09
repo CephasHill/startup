@@ -125,6 +125,10 @@ apiRouter.get('/friends/activity', verifyAuth, async (req, res) => {
   res.send(await DB.getFriendActivity(req.user.email));
 });
 
+apiRouter.get('/friends/unread', verifyAuth, async (req, res) => {
+  res.send(await DB.getUnreadMessageCounts(req.user.email));
+});
+
 apiRouter.post('/friends/requests', verifyAuth, async (req, res) => {
   const email = typeof req.body.email === 'string' ? req.body.email.trim() : '';
   if (!email) {
@@ -176,6 +180,16 @@ apiRouter.get('/friends/:email/messages', verifyAuth, async (req, res) => {
     return;
   }
   res.send(await DB.getMessages(req.user.email, friendEmail));
+});
+
+apiRouter.put('/friends/:email/read', verifyAuth, async (req, res) => {
+  const friendEmail = req.params.email;
+  if (!await DB.areFriends(req.user.email, friendEmail)) {
+    res.status(403).send({ msg: 'Messages are only available between friends' });
+    return;
+  }
+  await DB.markMessagesRead(req.user.email, friendEmail);
+  res.status(204).end();
 });
 
 apiRouter.post('/friends/:email/messages', verifyAuth, async (req, res) => {

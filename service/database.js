@@ -17,6 +17,7 @@ async function testConnection() {
   await userCollection.createIndex({ email: 1 }, { unique: true });
   await messageCollection.createIndex({ senderEmail: 1, recipientEmail: 1, sentAt: -1 });
   await messageCollection.createIndex({ recipientEmail: 1, senderEmail: 1, sentAt: -1 });
+  await messageCollection.createIndex({ recipientEmail: 1, readAt: 1, senderEmail: 1 });
   await readingActivityCollection.createIndex(
     { readerEmail: 1, readingDate: 1 },
     { unique: true }
@@ -179,6 +180,36 @@ async function getMessages(firstEmail, secondEmail) {
   }));
 }
 
+async function getUnreadMessageCounts(email) {
+  const friends = await getFriends(email);
+  if (friends.length === 0) return [];
+
+  const unreadMessages = await messageCollection.find({
+    recipientEmail: email,
+    senderEmail: { $in: friends },
+    readAt: { $exists: false },
+  }, {
+    projection: { senderEmail: 1, _id: 0 },
+  }).toArray();
+  const counts = new Map();
+  unreadMessages.forEach(({ senderEmail }) => {
+    counts.set(senderEmail, (counts.get(senderEmail) || 0) + 1);
+  });
+
+  return Array.from(counts, ([friendEmail, count]) => ({ friendEmail, count }));
+}
+
+function markMessagesRead(recipientEmail, senderEmail) {
+  return messageCollection.updateMany(
+    {
+      senderEmail,
+      recipientEmail,
+      readAt: { $exists: false },
+    },
+    { $set: { readAt: new Date() } }
+  );
+}
+
 async function addMessage(senderEmail, recipientEmail, content) {
   const message = {
     senderEmail,
@@ -209,5 +240,7 @@ module.exports = {
   acceptFriendRequest,
   areFriends,
   getMessages,
+  getUnreadMessageCounts,
+  markMessagesRead,
   addMessage,
 };

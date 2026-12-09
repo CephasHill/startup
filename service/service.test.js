@@ -95,6 +95,36 @@ jest.mock('./database', () => ({
       (message.senderEmail === secondEmail && message.recipientEmail === firstEmail)
     ))
   )),
+  getUnreadMessageCounts: jest.fn(async (email) => {
+    const ownFriends = mockUsers.get(email).friends || [];
+    const acceptedBy = Array.from(mockUsers.values())
+      .filter((user) => (user.friends || []).includes(email))
+      .map((user) => user.email);
+    const friends = new Set([...ownFriends, ...acceptedBy]);
+    const counts = new Map();
+    mockMessages
+      .filter((message) => (
+        message.recipientEmail === email &&
+        friends.has(message.senderEmail) &&
+        !message.readAt
+      ))
+      .forEach((message) => {
+        counts.set(
+          message.senderEmail,
+          (counts.get(message.senderEmail) || 0) + 1
+        );
+      });
+    return Array.from(counts, ([friendEmail, count]) => ({ friendEmail, count }));
+  }),
+  markMessagesRead: jest.fn(async (recipientEmail, senderEmail) => {
+    mockMessages.forEach((message) => {
+      if (message.recipientEmail === recipientEmail &&
+          message.senderEmail === senderEmail &&
+          !message.readAt) {
+        message.readAt = new Date();
+      }
+    });
+  }),
   addMessage: jest.fn(async (senderEmail, recipientEmail, content) => {
     const message = {
       id: `message-${mockMessages.length + 1}`,
@@ -167,10 +197,12 @@ test('requires authentication for profile and progress endpoints', async () => {
   const profile = await request(app).get('/api/auth/me');
   const progress = await request(app).get('/api/progress');
   const activity = await request(app).get('/api/friends/activity');
+  const unread = await request(app).get('/api/friends/unread');
 
   expect(profile.status).toBe(401);
   expect(progress.status).toBe(401);
   expect(activity.status).toBe(401);
+  expect(unread.status).toBe(401);
 });
 
 test('returns the authenticated profile and persists progress', async () => {
@@ -343,6 +375,10 @@ test('friends can exchange persistent messages, but non-friends cannot', async (
     .set('Cookie', firstCookie)
     .send({ text: 'Hello' });
   expect(blocked.status).toBe(403);
+  const blockedRead = await request(app)
+    .put(`/api/friends/${encodeURIComponent(secondUser.email)}/read`)
+    .set('Cookie', firstCookie);
+  expect(blockedRead.status).toBe(403);
 
   await request(app)
     .post('/api/friends/requests')
@@ -358,6 +394,23 @@ test('friends can exchange persistent messages, but non-friends cannot', async (
     .send({ text: '  Let us study John 1 together.  ' });
   expect(sent.status).toBe(201);
   expect(sent.body.text).toBe('Let us study John 1 together.');
+
+  const unreadBeforeRead = await request(app)
+    .get('/api/friends/unread')
+    .set('Cookie', secondCookie);
+  expect(unreadBeforeRead.body).toEqual([
+    { friendEmail: firstUser.email, count: 1 },
+  ]);
+
+  const markRead = await request(app)
+    .put(`/api/friends/${encodeURIComponent(firstUser.email)}/read`)
+    .set('Cookie', secondCookie);
+  expect(markRead.status).toBe(204);
+
+  const unreadAfterRead = await request(app)
+    .get('/api/friends/unread')
+    .set('Cookie', secondCookie);
+  expect(unreadAfterRead.body).toEqual([]);
 
   const received = await request(app)
     .get(`/api/friends/${encodeURIComponent(firstUser.email)}/messages`)

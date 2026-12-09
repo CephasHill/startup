@@ -201,8 +201,8 @@ For this deliverable I did the following. I checked the box `[x]` and added a de
 For this deliverable I did the following. I checked the box `[x]` and added a description for things I completed.
 
 - [ ] I completed the prerequisites for this deliverable (Simon deployed, GitHub link, Git commits)
-- [x] **Backend listens for WebSocket connection** - The service upgrades authenticated `/ws` connections using the existing HTTP-only session cookie.
-- [x] **Frontend makes WebSocket connection** - The Friends page connects to `/ws` and retries after temporary disconnects.
-- [x] **Data sent over WebSocket connection** - Persisted direct messages and verse shares are pushed to the recipient's active connection.
-- [x] **WebSocket data displayed** - Incoming messages appear in an open friend conversation without refreshing.
-- [ ] **Application is fully functional** - Verify WebSocket upgrades through the production reverse proxy after deployment.
+- [ ] **Backend listens for WebSocket connection** - I did not complete this part of the deliverable.
+- [ ] **Frontend makes WebSocket connection** - I did not complete this part of the deliverable.
+- [ ] **Data sent over WebSocket connection** - I did not complete this part of the deliverable.
+- [ ] **WebSocket data displayed** - I did not complete this part of the deliverable.
+- [ ] **Application is fully functional** - I did not complete this part of the deliverable.
