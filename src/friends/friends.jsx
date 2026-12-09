@@ -61,6 +61,7 @@ export function Friends({ userEmail, userName }) {
   const typingActiveRef = useRef(false);
   const lastTypingSentAtRef = useRef(0);
   const removedFriendEmailsRef = useRef(new Set());
+  const resolvedFriendRequestEmailsRef = useRef(new Set());
   const selectedFriend = friends.find((friend) => friend.email === selectedFriendEmail);
   const selectedFriendName = selectedFriend
     ? getProfileDisplayName(selectedFriend)
@@ -107,6 +108,7 @@ export function Friends({ userEmail, userName }) {
   useEffect(() => {
     selectedFriendEmailRef.current = '';
     removedFriendEmailsRef.current.clear();
+    resolvedFriendRequestEmailsRef.current.clear();
     setSelectedFriendEmail('');
     setMessages([]);
     setMessageText('');
@@ -154,7 +156,19 @@ export function Friends({ userEmail, userName }) {
             getProfileDisplayName(first).localeCompare(getProfileDisplayName(second))
           ));
         });
-        setRequests(loadedRequests);
+        setRequests((currentRequests) => {
+          const requestsByEmail = new Map(
+            currentRequests.map((request) => [request.email, request])
+          );
+          loadedRequests.forEach((request) => {
+            if (!resolvedFriendRequestEmailsRef.current.has(request.email)) {
+              requestsByEmail.set(request.email, request);
+            }
+          });
+          return Array.from(requestsByEmail.values()).sort((first, second) => (
+            getProfileDisplayName(first).localeCompare(getProfileDisplayName(second))
+          ));
+        });
         setActivities((currentActivities) => (
           mergeActivities(
             currentActivities,
@@ -314,6 +328,27 @@ export function Friends({ userEmail, userName }) {
                 ));
               });
               setNotice(`${getProfileDisplayName(acceptedFriend)} accepted your friend request.`);
+              return;
+            }
+          }
+          if (payload && payload.type === 'friend-request-received') {
+            const request = payload.request;
+            if (request && typeof request.email === 'string' &&
+                (request.username === null || typeof request.username === 'string')) {
+              const incomingRequest = {
+                email: request.email,
+                username: request.username,
+              };
+              resolvedFriendRequestEmailsRef.current.delete(incomingRequest.email);
+              setRequests((currentRequests) => {
+                if (currentRequests.some(({ email }) => email === incomingRequest.email)) {
+                  return currentRequests;
+                }
+                return [...currentRequests, incomingRequest].sort((first, second) => (
+                  getProfileDisplayName(first).localeCompare(getProfileDisplayName(second))
+                ));
+              });
+              setNotice(`${getProfileDisplayName(incomingRequest)} sent you a friend request.`);
               return;
             }
           }
@@ -519,6 +554,7 @@ export function Friends({ userEmail, userName }) {
       setRequests((currentRequests) => (
         currentRequests.filter((currentRequest) => currentRequest.email !== request.email)
       ));
+      resolvedFriendRequestEmailsRef.current.add(request.email);
       removedFriendEmailsRef.current.delete(request.email);
       setFriends((currentFriends) => (
         [...currentFriends, request].sort((first, second) => (

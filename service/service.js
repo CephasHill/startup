@@ -201,7 +201,7 @@ apiRouter.post('/friends/requests', verifyAuth, async (req, res) => {
   const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier);
   const username = normalizeUsername(identifier);
   const recipient = isEmail
-    ? await findUser('email', identifier)
+    ? await DB.getUserByEmail(identifier)
     : usernamePattern.test(username)
       ? await DB.getUserByUsername(username)
       : null;
@@ -223,6 +223,13 @@ apiRouter.post('/friends/requests', verifyAuth, async (req, res) => {
     res.status(409).send({ msg: 'A friend request is already pending' });
     return;
   }
+  realtime.sendToUser(recipient.email, {
+    type: 'friend-request-received',
+    request: {
+      email: req.user.email,
+      username: req.user.username || null,
+    },
+  });
   res.status(201).send({
     email: recipient.email,
     username: recipient.username || null,

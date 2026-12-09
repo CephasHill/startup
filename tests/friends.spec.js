@@ -141,6 +141,17 @@ test('reader can open a friend conversation and send a message', async ({ page }
 
   await page.goto('/friends');
   await expect(page.getByText('Live messages connected.')).toBeVisible();
+  await page.evaluate(() => {
+    window.__ntConnectSocket.emitMessage({
+      type: 'friend-request-received',
+      request: {
+        email: 'requester@example.test',
+        username: 'requester',
+      },
+    });
+  });
+  await expect(page.getByText('@requester sent you a friend request.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Accept', exact: true })).toBeVisible();
   await expect(page.getByText(
     `@${friendUserName} completed the reading for 2026-12-07.`
   )).toBeVisible();

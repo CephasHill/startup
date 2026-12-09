@@ -11,6 +11,11 @@ const mockReadingActivities = [];
 
 jest.mock('./database', () => ({
   getUser: jest.fn(async (email) => mockUsers.get(email) || null),
+  getUserByEmail: jest.fn(async (email) => (
+    Array.from(mockUsers.values()).find(
+      (user) => user.email.toLowerCase() === email.toLowerCase()
+    ) || null
+  )),
   getUserByUsername: jest.fn(async (username) => (
     Array.from(mockUsers.values()).find((user) => user.username === username) || null
   )),
@@ -536,6 +541,41 @@ test('friend requests reject self-adds, unknown accounts, and duplicates', async
     .send({ email: recipient.email });
   expect(firstRequest.status).toBe(201);
   expect(duplicateRequest.status).toBe(409);
+});
+
+test('friend requests can be resent by email after removal and notify the recipient live', async () => {
+  const requester = await createUser();
+  const recipient = await createUser();
+  mockUsers.get(requester.email).friends = [recipient.email];
+  mockUsers.get(recipient.email).friends = [requester.email];
+  const sendToUser = jest.spyOn(realtime, 'sendToUser').mockImplementation(() => {});
+
+  try {
+    const removed = await request(app)
+      .delete(`/api/friends/${encodeURIComponent(recipient.email)}`)
+      .set('Cookie', requester.response.headers['set-cookie']);
+    expect(removed.status).toBe(200);
+
+    const resent = await request(app)
+      .post('/api/friends/requests')
+      .set('Cookie', requester.response.headers['set-cookie'])
+      .send({ identifier: recipient.email.toUpperCase() });
+    expect(resent.status).toBe(201);
+    expect(resent.body).toMatchObject({
+      email: recipient.email,
+      username: recipient.username,
+      status: 'pending',
+    });
+    expect(sendToUser).toHaveBeenCalledWith(recipient.email, {
+      type: 'friend-request-received',
+      request: {
+        email: requester.email,
+        username: requester.username,
+      },
+    });
+  } finally {
+    sendToUser.mockRestore();
+  }
 });
 
 test('removing a friend updates both profiles and retains their message history', async () => {

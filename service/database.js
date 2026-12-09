@@ -37,6 +37,16 @@ function getUser(email) {
   return userCollection.findOne({ email });
 }
 
+async function getUserByEmail(email) {
+  const exactMatch = await getUser(email);
+  if (exactMatch) return exactMatch;
+
+  const escapedEmail = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return userCollection.findOne({
+    email: { $regex: `^${escapedEmail}$`, $options: 'i' },
+  });
+}
+
 function getUserByUsername(username) {
   return userCollection.findOne({ username });
 }
@@ -307,6 +317,7 @@ async function addMessage(senderEmail, recipientEmail, content) {
 module.exports = {
   testConnection,
   getUser,
+  getUserByEmail,
   getUserByUsername,
   getUserByToken,
   addUser,
