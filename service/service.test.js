@@ -2,6 +2,7 @@ const request = require('supertest');
 const { randomUUID } = require('crypto');
 
 const mockUsers = new Map();
+const mockMessages = [];
 
 jest.mock('./database', () => ({
   getUser: jest.fn(async (email) => mockUsers.get(email) || null),
@@ -55,12 +56,34 @@ jest.mock('./database', () => ({
     recipient.friends.push(requesterEmail);
     return true;
   }),
+  areFriends: jest.fn(async (firstEmail, secondEmail) => (
+    ((mockUsers.get(firstEmail) || {}).friends || []).includes(secondEmail) ||
+    ((mockUsers.get(secondEmail) || {}).friends || []).includes(firstEmail)
+  )),
+  getMessages: jest.fn(async (firstEmail, secondEmail) => (
+    mockMessages.filter((message) => (
+      (message.senderEmail === firstEmail && message.recipientEmail === secondEmail) ||
+      (message.senderEmail === secondEmail && message.recipientEmail === firstEmail)
+    ))
+  )),
+  addMessage: jest.fn(async (senderEmail, recipientEmail, text) => {
+    const message = {
+      id: `message-${mockMessages.length + 1}`,
+      senderEmail,
+      recipientEmail,
+      text,
+      sentAt: new Date(),
+    };
+    mockMessages.push(message);
+    return message;
+  }),
 }));
 
 const app = require('./service');
 
 beforeEach(() => {
   mockUsers.clear();
+  mockMessages.length = 0;
 });
 
 function getCredentials() {
@@ -199,6 +222,54 @@ test('friend requests reject self-adds, unknown accounts, and duplicates', async
     .send({ email: recipient.email });
   expect(firstRequest.status).toBe(201);
   expect(duplicateRequest.status).toBe(409);
+});
+
+test('friends can exchange persistent messages, but non-friends cannot', async () => {
+  const firstUser = await createUser();
+  const secondUser = await createUser();
+  const firstCookie = firstUser.response.headers['set-cookie'];
+  const secondCookie = secondUser.response.headers['set-cookie'];
+
+  const unauthenticated = await request(app)
+    .get(`/api/friends/${encodeURIComponent(secondUser.email)}/messages`);
+  expect(unauthenticated.status).toBe(401);
+
+  const blocked = await request(app)
+    .post(`/api/friends/${encodeURIComponent(secondUser.email)}/messages`)
+    .set('Cookie', firstCookie)
+    .send({ text: 'Hello' });
+  expect(blocked.status).toBe(403);
+
+  await request(app)
+    .post('/api/friends/requests')
+    .set('Cookie', firstCookie)
+    .send({ email: secondUser.email });
+  await request(app)
+    .post(`/api/friends/requests/${encodeURIComponent(firstUser.email)}/accept`)
+    .set('Cookie', secondCookie);
+
+  const sent = await request(app)
+    .post(`/api/friends/${encodeURIComponent(secondUser.email)}/messages`)
+    .set('Cookie', firstCookie)
+    .send({ text: '  Let us study John 1 together.  ' });
+  expect(sent.status).toBe(201);
+  expect(sent.body.text).toBe('Let us study John 1 together.');
+
+  const received = await request(app)
+    .get(`/api/friends/${encodeURIComponent(firstUser.email)}/messages`)
+    .set('Cookie', secondCookie);
+  expect(received.body).toHaveLength(1);
+  expect(received.body[0]).toMatchObject({
+    senderEmail: firstUser.email,
+    recipientEmail: secondUser.email,
+    text: 'Let us study John 1 together.',
+  });
+
+  const emptyMessage = await request(app)
+    .post(`/api/friends/${encodeURIComponent(secondUser.email)}/messages`)
+    .set('Cookie', firstCookie)
+    .send({ text: '   ' });
+  expect(emptyMessage.status).toBe(400);
 });
 
 test('logout clears the session and invalidates its cookie', async () => {

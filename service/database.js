@@ -9,10 +9,13 @@ const url = `mongodb+srv://${username}:${password}@${hostname}`;
 const client = new MongoClient(url);
 const db = client.db('ntconnect');
 const userCollection = db.collection('user');
+const messageCollection = db.collection('message');
 
 async function testConnection() {
   await db.command({ ping: 1 });
   await userCollection.createIndex({ email: 1 }, { unique: true });
+  await messageCollection.createIndex({ senderEmail: 1, recipientEmail: 1, sentAt: -1 });
+  await messageCollection.createIndex({ recipientEmail: 1, senderEmail: 1, sentAt: -1 });
   console.log(`Connected to MongoDB at ${hostname}`);
 }
 
@@ -92,6 +95,54 @@ async function acceptFriendRequest(recipientEmail, requesterEmail) {
   return result.matchedCount > 0;
 }
 
+async function areFriends(firstEmail, secondEmail) {
+  const [first, second] = await Promise.all([
+    userCollection.findOne(
+      { email: firstEmail, friends: secondEmail },
+      { projection: { _id: 1 } }
+    ),
+    userCollection.findOne(
+      { email: secondEmail, friends: firstEmail },
+      { projection: { _id: 1 } }
+    ),
+  ]);
+  return Boolean(first || second);
+}
+
+async function getMessages(firstEmail, secondEmail) {
+  const messages = await messageCollection.find({
+    $or: [
+      { senderEmail: firstEmail, recipientEmail: secondEmail },
+      { senderEmail: secondEmail, recipientEmail: firstEmail },
+    ],
+  })
+    .sort({ sentAt: -1 })
+    .limit(100)
+    .toArray();
+
+  return messages.reverse().map((message) => ({
+    id: message._id.toString(),
+    senderEmail: message.senderEmail,
+    recipientEmail: message.recipientEmail,
+    text: message.text,
+    sentAt: message.sentAt,
+  }));
+}
+
+async function addMessage(senderEmail, recipientEmail, text) {
+  const message = {
+    senderEmail,
+    recipientEmail,
+    text,
+    sentAt: new Date(),
+  };
+  const result = await messageCollection.insertOne(message);
+  return {
+    id: result.insertedId.toString(),
+    ...message,
+  };
+}
+
 module.exports = {
   testConnection,
   getUser,
@@ -104,4 +155,7 @@ module.exports = {
   getFriendRequests,
   addFriendRequest,
   acceptFriendRequest,
+  areFriends,
+  getMessages,
+  addMessage,
 };

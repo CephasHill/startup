@@ -4,10 +4,17 @@ export function Friends({ userEmail }) {
   const [friends, setFriends] = useState([]);
   const [requests, setRequests] = useState([]);
   const [newFriendEmail, setNewFriendEmail] = useState('');
+  const [selectedFriendEmail, setSelectedFriendEmail] = useState('');
+  const [messages, setMessages] = useState([]);
+  const [messageText, setMessageText] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [messagesLoading, setMessagesLoading] = useState(false);
 
   useEffect(() => {
+    setSelectedFriendEmail('');
+    setMessages([]);
+    setMessageText('');
     if (!userEmail) {
       setFriends([]);
       setRequests([]);
@@ -39,6 +46,33 @@ export function Friends({ userEmail }) {
       cancelled = true;
     };
   }, [userEmail]);
+
+  useEffect(() => {
+    if (!userEmail || !selectedFriendEmail) return undefined;
+
+    let cancelled = false;
+    setMessages([]);
+    setMessagesLoading(true);
+    fetch(`/api/friends/${encodeURIComponent(selectedFriendEmail)}/messages`)
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.msg || 'Unable to load messages');
+        return result;
+      })
+      .then((loadedMessages) => {
+        if (!cancelled) setMessages(loadedMessages);
+      })
+      .catch((messageError) => {
+        if (!cancelled) setError(messageError.message);
+      })
+      .finally(() => {
+        if (!cancelled) setMessagesLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedFriendEmail, userEmail]);
 
   async function sendFriendRequest(event) {
     event.preventDefault();
@@ -80,6 +114,36 @@ export function Friends({ userEmail }) {
     }
   }
 
+  function openConversation(email) {
+    setSelectedFriendEmail(email);
+    setError('');
+    setNotice('');
+  }
+
+  async function sendMessage(event) {
+    event.preventDefault();
+    setError('');
+    setNotice('');
+
+    try {
+      const response = await fetch(
+        `/api/friends/${encodeURIComponent(selectedFriendEmail)}/messages`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ text: messageText }),
+        }
+      );
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.msg || 'Unable to send message');
+
+      setMessages((currentMessages) => [...currentMessages, result]);
+      setMessageText('');
+    } catch (messageError) {
+      setError(messageError.message);
+    }
+  }
+
   return (
     <main className="container page-shell">
       <div className="card content-panel accent-top p-4 p-md-5">
@@ -91,7 +155,7 @@ export function Friends({ userEmail }) {
         ) : (
           <>
             <p className="mt-3">
-              Connect with readers now; verse sharing and direct messages are coming next.
+              Connect with readers and talk about what you are studying; verse sharing is coming next.
             </p>
             {error && <p className="text-danger" role="alert">{error}</p>}
             {notice && <p className="text-success" role="status">{notice}</p>}
@@ -143,11 +207,66 @@ export function Friends({ userEmail }) {
               ) : (
                 <ul className="list-group">
                   {friends.map((email) => (
-                    <li className="list-group-item" key={email}>{email}</li>
+                    <li
+                      className="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2"
+                      key={email}
+                    >
+                      <span>{email}</span>
+                      <button
+                        className="btn btn-outline-primary btn-sm"
+                        type="button"
+                        onClick={() => openConversation(email)}
+                      >
+                        Message
+                      </button>
+                    </li>
                   ))}
                 </ul>
               )}
             </section>
+
+            {selectedFriendEmail && (
+              <section className="mt-4" aria-labelledby="conversation-heading">
+                <h3 id="conversation-heading" className="section-title">
+                  Conversation with {selectedFriendEmail}
+                </h3>
+                {messagesLoading ? (
+                  <p>Loading messages...</p>
+                ) : (
+                  <>
+                    <ul className="list-group mb-3" aria-live="polite">
+                      {messages.length === 0 ? (
+                        <li className="list-group-item text-secondary">No messages yet.</li>
+                      ) : messages.map((message) => (
+                        <li className="list-group-item" key={message.id}>
+                          <strong>
+                            {message.senderEmail === userEmail ? 'You' : message.senderEmail}
+                          </strong>
+                          <p className="mb-1">{message.text}</p>
+                          <small className="text-secondary">
+                            {new Date(message.sentAt).toLocaleString()}
+                          </small>
+                        </li>
+                      ))}
+                    </ul>
+                    <form onSubmit={sendMessage}>
+                      <label className="form-label" htmlFor="message-text">Message</label>
+                      <div className="input-group">
+                        <input
+                          className="form-control"
+                          id="message-text"
+                          type="text"
+                          value={messageText}
+                          onChange={(event) => setMessageText(event.target.value)}
+                          required
+                        />
+                        <button className="btn btn-primary" type="submit">Send</button>
+                      </div>
+                    </form>
+                  </>
+                )}
+              </section>
+            )}
           </>
         )}
       </div>

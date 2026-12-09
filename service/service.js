@@ -132,6 +132,31 @@ apiRouter.post('/friends/requests/:email/accept', verifyAuth, async (req, res) =
   res.send({ email: requesterEmail, status: 'accepted' });
 });
 
+apiRouter.get('/friends/:email/messages', verifyAuth, async (req, res) => {
+  const friendEmail = req.params.email;
+  if (!await DB.areFriends(req.user.email, friendEmail)) {
+    res.status(403).send({ msg: 'Messages are only available between friends' });
+    return;
+  }
+  res.send(await DB.getMessages(req.user.email, friendEmail));
+});
+
+apiRouter.post('/friends/:email/messages', verifyAuth, async (req, res) => {
+  const friendEmail = req.params.email;
+  if (!await DB.areFriends(req.user.email, friendEmail)) {
+    res.status(403).send({ msg: 'Messages are only available between friends' });
+    return;
+  }
+
+  const text = req.body && typeof req.body.text === 'string' ? req.body.text.trim() : '';
+  if (!text) {
+    res.status(400).send({ msg: 'A message cannot be empty' });
+    return;
+  }
+
+  res.status(201).send(await DB.addMessage(req.user.email, friendEmail, text));
+});
+
 // Proxy a random New Testament verse from the Bible API to the frontend.
 apiRouter.get('/verse/random', async (_req, res) => {
   try {
