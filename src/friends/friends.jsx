@@ -491,8 +491,8 @@ export function Friends({ userEmail }) {
   }
 
   return (
-    <main className="container page-shell">
-      <div className="card content-panel accent-top p-4 p-md-5">
+    <main className="container page-shell friends-page-shell">
+      <div className="card content-panel accent-top friends-page-panel p-4 p-md-5">
         <h2>Friends</h2>
         {!userEmail ? (
           <p className="mt-3">
@@ -503,7 +503,7 @@ export function Friends({ userEmail }) {
             <p className="mt-3">
               Connect with readers to discuss passages and share verses that stand out.
             </p>
-            <p className="small text-secondary" role="status">
+            <p className="small text-secondary dm-live-status" role="status">
               {liveStatus === 'connected'
                 ? 'Live messages connected.'
                 : liveStatus === 'connecting'
@@ -517,7 +517,7 @@ export function Friends({ userEmail }) {
             {error && <p className="text-danger" role="alert">{error}</p>}
             {notice && <p className="text-success" role="status">{notice}</p>}
 
-            <form className="mb-4" onSubmit={sendFriendRequest}>
+            <form className="dm-invite-form mb-4" onSubmit={sendFriendRequest}>
               <label className="form-label" htmlFor="friend-email">Invite by account email</label>
               <div className="input-group">
                 <input
@@ -557,33 +557,156 @@ export function Friends({ userEmail }) {
               )}
             </section>
 
-            <section aria-labelledby="friends-list-heading">
-              <h3 id="friends-list-heading" className="section-title">Reading friends</h3>
-              {friends.length === 0 ? (
-                <p>No friends yet. Send a request to another NT Connect reader.</p>
-              ) : (
-                <ul className="list-group">
-                  {friends.map((email) => (
-                    <li
-                      className="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2"
-                      key={email}
-                    >
-                      <span>{email}</span>
-                      {(unreadCounts[email] || 0) > 0 && (
-                        <span className="badge text-bg-primary">
-                          {unreadCounts[email]} unread
-                        </span>
-                      )}
+            <section className="dm-workspace" aria-label="Direct messages">
+              <aside className="dm-inbox" aria-labelledby="friends-list-heading">
+                <div className="dm-inbox-heading">
+                  <h3 id="friends-list-heading">Messages</h3>
+                  <span className="dm-contact-count">{friends.length}</span>
+                </div>
+                {friends.length === 0 ? (
+                  <p className="dm-inbox-empty">
+                    No conversations yet. Add a friend to start studying together.
+                  </p>
+                ) : (
+                  <nav className="dm-contact-list" aria-label="Friend conversations">
+                    {friends.map((email) => (
                       <button
-                        className="btn btn-outline-primary btn-sm"
+                        className={`dm-contact ${
+                          selectedFriendEmail === email ? 'dm-contact-active' : ''
+                        }`}
                         type="button"
+                        key={email}
                         onClick={() => openConversation(email)}
+                        aria-pressed={selectedFriendEmail === email}
+                        aria-label={`Open conversation with ${email}`}
                       >
-                        Message
+                        <span className="dm-avatar" aria-hidden="true">
+                          {email.charAt(0).toUpperCase()}
+                        </span>
+                        <span className="dm-contact-copy">
+                          <span className="dm-contact-name">{email}</span>
+                          <span className="dm-contact-preview">
+                            {(unreadCounts[email] || 0) > 0
+                              ? `${unreadCounts[email]} unread messages`
+                              : 'Direct message'}
+                          </span>
+                        </span>
+                        {(unreadCounts[email] || 0) > 0 && (
+                          <span className="dm-unread-badge">
+                            {unreadCounts[email]} unread
+                          </span>
+                        )}
                       </button>
-                    </li>
-                  ))}
-                </ul>
+                    ))}
+                  </nav>
+                )}
+              </aside>
+
+              {selectedFriendEmail ? (
+                <section
+                  className="dm-conversation"
+                  aria-labelledby="conversation-heading"
+                >
+                  <header className="dm-conversation-header">
+                    <span className="dm-avatar dm-avatar-large" aria-hidden="true">
+                      {selectedFriendEmail.charAt(0).toUpperCase()}
+                    </span>
+                    <div className="dm-conversation-person">
+                      <h3 id="conversation-heading">
+                        Conversation with {selectedFriendEmail}
+                      </h3>
+                      <p>Direct message</p>
+                    </div>
+                    {friendTyping && (
+                      <p className="dm-typing-indicator" role="status">
+                        {selectedFriendEmail} is typing...
+                      </p>
+                    )}
+                  </header>
+
+                  <div className="dm-conversation-body">
+                    {messagesLoading ? (
+                      <p className="dm-message-placeholder">Loading messages...</p>
+                    ) : messages.length === 0 ? (
+                      <div className="dm-message-placeholder">
+                        <strong>No messages yet</strong>
+                        <span>Send a note or share a verse to start the conversation.</span>
+                      </div>
+                    ) : (
+                      <ul className="dm-message-list" aria-live="polite">
+                        {messages.map((message) => {
+                          const isOutgoing = message.senderEmail === userEmail;
+                          return (
+                            <li
+                              className={`dm-message ${
+                                isOutgoing ? 'dm-message-outgoing' : 'dm-message-incoming'
+                              }`}
+                              key={message.id}
+                            >
+                              <div className="dm-message-bubble">
+                                <span className="dm-message-author">
+                                  {isOutgoing ? 'You' : message.senderEmail}
+                                </span>
+                                {message.kind === 'verse' && message.verse ? (
+                                  <blockquote className="dm-shared-verse">
+                                    <p>{message.verse.text}</p>
+                                    <cite>
+                                      {message.verse.reference} ({message.verse.translation})
+                                    </cite>
+                                    {message.verse.note && (
+                                      <p className="dm-verse-note">{message.verse.note}</p>
+                                    )}
+                                  </blockquote>
+                                ) : (
+                                  <p className="dm-message-text">{message.text}</p>
+                                )}
+                                <div className="dm-message-meta">
+                                  <time dateTime={message.sentAt}>
+                                    {new Date(message.sentAt).toLocaleTimeString([], {
+                                      hour: 'numeric',
+                                      minute: '2-digit',
+                                    })}
+                                  </time>
+                                  {isOutgoing && message.readAt && <span>Read</span>}
+                                </div>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+
+                  <form className="dm-composer" onSubmit={sendMessage}>
+                    <label className="visually-hidden" htmlFor="message-text">Message</label>
+                    <input
+                      className="form-control"
+                      id="message-text"
+                      type="text"
+                      value={messageText}
+                      onChange={handleMessageTextChange}
+                      onBlur={stopTyping}
+                      required
+                      disabled={messagesLoading}
+                      placeholder="Write a message..."
+                    />
+                    <button
+                      className="btn btn-primary"
+                      type="submit"
+                      disabled={messagesLoading}
+                    >
+                      Send
+                    </button>
+                  </form>
+                </section>
+              ) : (
+                <section className="dm-conversation dm-conversation-empty">
+                  <div className="dm-empty-state">
+                    <span className="dm-empty-avatar" aria-hidden="true">DM</span>
+                    <h3>Select a conversation</h3>
+                    <p>Choose a friend to share a thought or study a passage together.</p>
+                  </div>
+                </section>
               )}
             </section>
 
@@ -610,69 +733,6 @@ export function Friends({ userEmail }) {
               )}
             </section>
 
-            {selectedFriendEmail && (
-              <section className="mt-4" aria-labelledby="conversation-heading">
-                <h3 id="conversation-heading" className="section-title">
-                  Conversation with {selectedFriendEmail}
-                </h3>
-                {friendTyping && (
-                  <p className="small text-secondary" role="status">
-                    {selectedFriendEmail} is typing...
-                  </p>
-                )}
-                {messagesLoading ? (
-                  <p>Loading messages...</p>
-                ) : (
-                  <>
-                    <ul className="list-group mb-3" aria-live="polite">
-                      {messages.length === 0 ? (
-                        <li className="list-group-item text-secondary">No messages yet.</li>
-                      ) : messages.map((message) => (
-                        <li className="list-group-item" key={message.id}>
-                          <strong>
-                            {message.senderEmail === userEmail ? 'You' : message.senderEmail}
-                          </strong>
-                          {message.kind === 'verse' && message.verse ? (
-                            <blockquote className="mb-1">
-                              <p className="mb-1">{message.verse.text}</p>
-                              <cite className="text-secondary">
-                                {message.verse.reference} ({message.verse.translation})
-                              </cite>
-                              {message.verse.note && (
-                                <p className="mt-2 mb-0">{message.verse.note}</p>
-                              )}
-                            </blockquote>
-                          ) : (
-                            <p className="mb-1">{message.text}</p>
-                          )}
-                          <small className="text-secondary">
-                            {new Date(message.sentAt).toLocaleString()}
-                          </small>
-                          {message.senderEmail === userEmail && message.readAt && (
-                            <small className="ms-2 text-secondary">Read</small>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                    <form onSubmit={sendMessage}>
-                      <label className="form-label" htmlFor="message-text">Message</label>
-                      <div className="input-group">
-                        <input
-                          className="form-control"
-                          id="message-text"
-                          type="text"
-                          value={messageText}
-                          onChange={handleMessageTextChange}
-                          onBlur={stopTyping}
-                          required
-                        />
-                        <button className="btn btn-primary" type="submit">Send</button>
-                      </div>
-                    </form>
-                  </>
-                )}
-              </section>
-            )}
           </>
         )}
       </div>

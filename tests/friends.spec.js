@@ -122,7 +122,7 @@ test('reader can open a friend conversation and send a message', async ({ page }
     `${friendEmail} completed the reading for 2026-12-07.`
   )).toBeVisible();
   await expect(page.getByText('Streak: 4 days')).toBeVisible();
-  await expect(page.getByText('2 unread')).toBeVisible();
+  await expect(page.getByText('2 unread', { exact: true })).toBeVisible();
   await page.evaluate(() => {
     window.__ntConnectSocket.emitMessage({
       type: 'message',
@@ -136,7 +136,7 @@ test('reader can open a friend conversation and send a message', async ({ page }
       },
     });
   });
-  await expect(page.getByText('3 unread')).toBeVisible();
+  await expect(page.getByText('3 unread', { exact: true })).toBeVisible();
   await page.evaluate(() => {
     window.__ntConnectSocket.emitMessage({
       type: 'typing',
@@ -146,15 +146,17 @@ test('reader can open a friend conversation and send a message', async ({ page }
     });
   });
   await expect(page.getByText('An unexpected live update was received.')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Message' }).click();
+  await page.getByRole('button', {
+    name: `Open conversation with ${friendEmail}`,
+  }).click();
   await expect(page.getByRole('heading', {
     name: `Conversation with ${friendEmail}`,
   })).toBeVisible();
-  await expect(page.getByText('3 unread')).toBeHidden();
+  await expect(page.getByText('3 unread', { exact: true })).toBeHidden();
   await expect(page.getByText(
     'This reminds me of the opening of Genesis.'
   )).toBeVisible();
-  await page.getByLabel('Message').fill(messageText);
+  await page.getByRole('textbox', { name: 'Message' }).fill(messageText);
   const outgoingTypingUpdates = await page.evaluate(() => window.__ntSentMessages);
   expect(outgoingTypingUpdates).toContainEqual({
     type: 'typing',
@@ -227,6 +229,13 @@ test('reader can open a friend conversation and send a message', async ({ page }
     'friend@example.test completed the reading for 2026-12-08.'
   )).toBeVisible();
   await expect(page.getByText('Streak: 5 days')).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const pageWidths = await page.evaluate(() => ({
+    client: document.documentElement.clientWidth,
+    scroll: document.documentElement.scrollWidth,
+  }));
+  expect(pageWidths.scroll).toBeLessThanOrEqual(pageWidths.client);
 });
 
 test('reader can share a selected verse from the library', async ({ page }) => {
