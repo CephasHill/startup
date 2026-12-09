@@ -124,16 +124,18 @@ async function getMessages(firstEmail, secondEmail) {
     id: message._id.toString(),
     senderEmail: message.senderEmail,
     recipientEmail: message.recipientEmail,
+    kind: message.kind || 'text',
     text: message.text,
+    verse: message.verse,
     sentAt: message.sentAt,
   }));
 }
 
-async function addMessage(senderEmail, recipientEmail, text) {
+async function addMessage(senderEmail, recipientEmail, content) {
   const message = {
     senderEmail,
     recipientEmail,
-    text,
+    ...content,
     sentAt: new Date(),
   };
   const result = await messageCollection.insertOne(message);

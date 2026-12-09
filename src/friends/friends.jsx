@@ -242,7 +242,16 @@ export function Friends({ userEmail }) {
                           <strong>
                             {message.senderEmail === userEmail ? 'You' : message.senderEmail}
                           </strong>
-                          <p className="mb-1">{message.text}</p>
+                          {message.kind === 'verse' && message.verse ? (
+                            <blockquote className="mb-1">
+                              <p className="mb-1">{message.verse.text}</p>
+                              <cite className="text-secondary">
+                                {message.verse.reference} ({message.verse.translation})
+                              </cite>
+                            </blockquote>
+                          ) : (
+                            <p className="mb-1">{message.text}</p>
+                          )}
                           <small className="text-secondary">
                             {new Date(message.sentAt).toLocaleString()}
                           </small>

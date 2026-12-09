@@ -44,7 +44,7 @@ function getAdjacentChapter(bookSlug, chapter, offset) {
   return null;
 }
 
-export function Library() {
+export function Library({ userEmail }) {
   const { book, chapter } = useParams();
   const lastChapter = getLastLibraryChapter();
   const activeBookSlug = book || lastChapter.book;
@@ -247,7 +247,12 @@ export function Library() {
                 </Link>
               ) : null}
             </nav>
-            <ChapterReader chapter={selectedChapter} showHeading={false} />
+            <ChapterReader
+              chapter={selectedChapter}
+              showHeading={false}
+              userEmail={userEmail}
+              bibleVersion={bibleVersion}
+            />
           </div>
         )}
         {!loading && !error && !selectedChapter && (

@@ -9,7 +9,7 @@ import { getAssignedReadings } from '../data/readingPlan';
 import { useSettings } from '../context/SettingsContext';
 import { useProgress } from '../context/ProgressContext';
 
-export function Read() {
+export function Read({ userEmail }) {
   const { book, chapter } = useParams();
   const navigate = useNavigate();
   const assignedReadings = getAssignedReadings();
@@ -116,7 +116,11 @@ export function Read() {
         ) : <span />}
       </div>
 
-      <ChapterReader chapter={chapterData} />
+      <ChapterReader
+        chapter={chapterData}
+        userEmail={userEmail}
+        bibleVersion={bibleVersion}
+      />
 
       <div className="card p-3 mt-3">
         <label className="d-flex align-items-center gap-3 mb-0">

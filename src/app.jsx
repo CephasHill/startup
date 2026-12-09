@@ -104,11 +104,11 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<Login onAuthenticated={setUserEmail} />} />
-        <Route path="/read" element={<Read />} />
-        <Route path="/read/:book/:chapter" element={<Read />} />
-        <Route path="/library" element={<Library />} />
-        <Route path="/library/:book" element={<Library />} />
-        <Route path="/library/:book/:chapter" element={<Library />} />
+        <Route path="/read" element={<Read userEmail={userEmail} />} />
+        <Route path="/read/:book/:chapter" element={<Read userEmail={userEmail} />} />
+        <Route path="/library" element={<Library userEmail={userEmail} />} />
+        <Route path="/library/:book" element={<Library userEmail={userEmail} />} />
+        <Route path="/library/:book/:chapter" element={<Library userEmail={userEmail} />} />
         <Route path="/friends" element={<Friends userEmail={userEmail} />} />
         <Route path="/about" element={<About />} />
         <Route path="*" element={<NotFound />} />

@@ -148,13 +148,36 @@ apiRouter.post('/friends/:email/messages', verifyAuth, async (req, res) => {
     return;
   }
 
-  const text = req.body && typeof req.body.text === 'string' ? req.body.text.trim() : '';
+  const body = req.body || {};
+  if (body.kind === 'verse') {
+    const verse = body.verse || {};
+    const reference = typeof verse.reference === 'string' ? verse.reference.trim() : '';
+    const verseText = typeof verse.text === 'string' ? verse.text.trim() : '';
+    const translation = typeof verse.translation === 'string'
+      ? verse.translation.trim()
+      : '';
+    if (!reference || !verseText || !translation) {
+      res.status(400).send({ msg: 'A verse reference, text, and translation are required' });
+      return;
+    }
+
+    res.status(201).send(await DB.addMessage(req.user.email, friendEmail, {
+      kind: 'verse',
+      verse: { reference, text: verseText, translation },
+    }));
+    return;
+  }
+
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (!text) {
     res.status(400).send({ msg: 'A message cannot be empty' });
     return;
   }
 
-  res.status(201).send(await DB.addMessage(req.user.email, friendEmail, text));
+  res.status(201).send(await DB.addMessage(req.user.email, friendEmail, {
+    kind: 'text',
+    text,
+  }));
 });
 
 // Proxy a random New Testament verse from the Bible API to the frontend.

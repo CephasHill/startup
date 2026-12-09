@@ -66,12 +66,12 @@ jest.mock('./database', () => ({
       (message.senderEmail === secondEmail && message.recipientEmail === firstEmail)
     ))
   )),
-  addMessage: jest.fn(async (senderEmail, recipientEmail, text) => {
+  addMessage: jest.fn(async (senderEmail, recipientEmail, content) => {
     const message = {
       id: `message-${mockMessages.length + 1}`,
       senderEmail,
       recipientEmail,
-      text,
+      ...content,
       sentAt: new Date(),
     };
     mockMessages.push(message);
@@ -265,11 +265,34 @@ test('friends can exchange persistent messages, but non-friends cannot', async (
     text: 'Let us study John 1 together.',
   });
 
+  const verse = {
+    reference: 'John 1:1',
+    text: 'In the beginning was the Word.',
+    translation: 'BSB',
+  };
+  const sharedVerse = await request(app)
+    .post(`/api/friends/${encodeURIComponent(secondUser.email)}/messages`)
+    .set('Cookie', firstCookie)
+    .send({ kind: 'verse', verse });
+  expect(sharedVerse.status).toBe(201);
+  expect(sharedVerse.body).toMatchObject({ kind: 'verse', verse });
+
+  const messagesWithVerse = await request(app)
+    .get(`/api/friends/${encodeURIComponent(firstUser.email)}/messages`)
+    .set('Cookie', secondCookie);
+  expect(messagesWithVerse.body[1]).toMatchObject({ kind: 'verse', verse });
+
   const emptyMessage = await request(app)
     .post(`/api/friends/${encodeURIComponent(secondUser.email)}/messages`)
     .set('Cookie', firstCookie)
     .send({ text: '   ' });
   expect(emptyMessage.status).toBe(400);
+
+  const invalidVerse = await request(app)
+    .post(`/api/friends/${encodeURIComponent(secondUser.email)}/messages`)
+    .set('Cookie', firstCookie)
+    .send({ kind: 'verse', verse: { reference: 'John 1:1' } });
+  expect(invalidVerse.status).toBe(400);
 });
 
 test('logout clears the session and invalidates its cookie', async () => {
