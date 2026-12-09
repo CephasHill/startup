@@ -6,13 +6,17 @@ import {
   NEW_TESTAMENT_BOOKS,
   loadGospel,
 } from '../data/bible';
+import { readStoredJson } from '../data/storage';
 import { useSettings } from '../context/SettingsContext';
 
 const lastLibraryChapterKey = 'nt-connect-last-library-chapter';
 
 function getLastLibraryChapter() {
-  return JSON.parse(localStorage.getItem(lastLibraryChapterKey) || 'null')
-    || { book: 'john', chapter: 1 };
+  const savedChapter = readStoredJson(lastLibraryChapterKey, null);
+  return savedChapter && typeof savedChapter.book === 'string' &&
+    Number.isInteger(savedChapter.chapter)
+    ? savedChapter
+    : { book: 'john', chapter: 1 };
 }
 
 function getAdjacentChapter(bookSlug, chapter, offset) {

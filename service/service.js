@@ -10,10 +10,24 @@ const realtime = require('./websocket');
 const app = express();
 const authCookieName = 'token';
 const usernamePattern = /^[a-z0-9_]{3,20}$/;
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const weekdayPlan = '5x5 Weekday Plan';
+const sprintPlan = '90-Day Sprint';
+const maxMessageLength = 4000;
 const publicDirectory = path.join(__dirname, 'public');
+const loginRateLimit = createRateLimiter(
+  (req) => normalizeEmail(req.body && req.body.email),
+  10,
+  15 * 60 * 1000
+);
+const messageRateLimit = createRateLimiter(
+  (req) => req.user.email,
+  60,
+  60 * 1000
+);
 
 // Middleware parses requests, manages cookies, and serves the React frontend.
-app.use(express.json());
+app.use(express.json({ limit: '16kb' }));
 app.use(cookieParser());
 app.use(express.static(publicDirectory));
 
@@ -23,10 +37,11 @@ app.use('/api', apiRouter);
 
 // Register a new user and immediately authenticate the new account.
 apiRouter.post('/auth/create', async (req, res) => {
-  const { email, password } = req.body;
-  const username = normalizeUsername(req.body.username);
+  const email = normalizeEmail(req.body && req.body.email);
+  const password = req.body && req.body.password;
+  const username = normalizeUsername(req.body && req.body.username);
 
-  if (!email || !password) {
+  if (!emailPattern.test(email) || typeof password !== 'string' || !password) {
     res.status(400).send({ msg: 'Email and password are required' });
     return;
   }
@@ -61,14 +76,17 @@ apiRouter.post('/auth/create', async (req, res) => {
 });
 
 // Authenticate an existing user with their email and password.
-apiRouter.post('/auth/login', async (req, res) => {
-  const { email, password } = req.body;
+apiRouter.post('/auth/login', loginRateLimit, async (req, res) => {
+  const email = normalizeEmail(req.body && req.body.email);
+  const password = req.body && req.body.password;
   const user = await findUser('email', email);
 
-  if (user && await bcrypt.compare(password || '', user.password)) {
+  if (user && typeof password === 'string' &&
+      await bcrypt.compare(password, user.password)) {
     realtime.closeUserConnections(user.email);
     user.token = uuid.v4();
     await DB.updateUser(user);
+    loginRateLimit.reset(email);
     setAuthCookie(res, user.token);
     res.send({ email: user.email, username: user.username || null });
     return;
@@ -94,7 +112,7 @@ apiRouter.get('/auth/me', verifyAuth, (req, res) => {
 });
 
 apiRouter.put('/auth/username', verifyAuth, async (req, res) => {
-  const username = normalizeUsername(req.body.username);
+  const username = normalizeUsername(req.body && req.body.username);
   if (!usernamePattern.test(username)) {
     res.status(400).send({
       msg: 'Username must be 3-20 characters using letters, numbers, or underscores',
@@ -134,19 +152,71 @@ apiRouter.get('/progress', verifyAuth, (req, res) => {
 
 // Persist the authenticated user's reading progress.
 apiRouter.put('/progress', verifyAuth, async (req, res) => {
-  const progress = req.body || {};
+  const submittedProgress = req.body;
+  if (!submittedProgress || typeof submittedProgress !== 'object' ||
+      Array.isArray(submittedProgress)) {
+    res.status(400).send({ msg: 'Reading progress must be an object' });
+    return;
+  }
+
+  const completedReadings = submittedProgress.completedReadings;
+  const submittedCompletedDates = submittedProgress.completedDates;
+  const readingDate = submittedProgress.readingDate;
+  const plan = submittedProgress.plan;
+  const planStartDate = submittedProgress.planStartDate;
+  if (!Array.isArray(completedReadings) || completedReadings.length > 3 ||
+      completedReadings.some((id) => (
+        typeof id !== 'string' || !/^[a-z0-9_]+-[1-9]\d*$/.test(id)
+      )) ||
+      !Array.isArray(submittedCompletedDates) || submittedCompletedDates.length > 4000 ||
+      submittedCompletedDates.some((date) => !isValidReadingDate(date)) ||
+      !isValidReadingDate(readingDate) ||
+      !isCurrentReadingDate(readingDate) ||
+      ![weekdayPlan, sprintPlan].includes(plan) ||
+      !isValidIsoDate(planStartDate)) {
+    res.status(400).send({ msg: 'Reading progress contains invalid data' });
+    return;
+  }
+
   const previousCompletedDates = req.user.progress &&
     Array.isArray(req.user.progress.completedDates)
-    ? req.user.progress.completedDates
+    ? req.user.progress.completedDates.filter(isValidReadingDate)
     : [];
-  const completedDates = Array.isArray(progress.completedDates)
-    ? progress.completedDates
-    : [];
-  const readingDate = typeof progress.readingDate === 'string'
-    ? progress.readingDate
-    : '';
-  const newlyCompleted = readingDate &&
-    completedDates.includes(readingDate) &&
+  const submittedDateSet = new Set(submittedCompletedDates);
+  const unexpectedDates = submittedCompletedDates.filter((date) => (
+    !previousCompletedDates.includes(date) && date !== readingDate
+  ));
+  if (unexpectedDates.length > 0) {
+    res.status(400).send({ msg: 'Only today’s reading can be newly completed' });
+    return;
+  }
+
+  const expectedReadingCount = getExpectedReadingCount(readingDate, plan, planStartDate);
+  const isComplete = submittedDateSet.has(readingDate);
+  if (completedReadings.length > expectedReadingCount ||
+      (isComplete && (expectedReadingCount === 0 ||
+        completedReadings.length !== expectedReadingCount))) {
+    res.status(400).send({ msg: 'Completed readings do not match today’s plan' });
+    return;
+  }
+
+  const completedDateSet = new Set(previousCompletedDates);
+  if (isComplete) {
+    completedDateSet.add(readingDate);
+  } else {
+    completedDateSet.delete(readingDate);
+  }
+  const completedDates = Array.from(completedDateSet);
+  const streak = calculateStreak(completedDates, readingDate, plan);
+  const progress = {
+    completedReadings,
+    completedDates,
+    streak,
+    readingDate,
+    plan,
+    planStartDate,
+  };
+  const newlyCompleted = isComplete &&
     !previousCompletedDates.includes(readingDate);
   const friends = newlyCompleted
     ? await DB.getFriends(req.user.email)
@@ -158,7 +228,7 @@ apiRouter.put('/progress', verifyAuth, async (req, res) => {
       req.user.email,
       readingDate,
       new Date(),
-      progress.streak
+      streak
     );
     if (activity) {
       activity.username = req.user.username || null;
@@ -188,10 +258,11 @@ apiRouter.get('/friends/unread', verifyAuth, async (req, res) => {
 });
 
 apiRouter.post('/friends/requests', verifyAuth, async (req, res) => {
-  const identifier = typeof req.body.identifier === 'string'
-    ? req.body.identifier.trim()
-    : typeof req.body.email === 'string'
-      ? req.body.email.trim()
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const identifier = typeof body.identifier === 'string'
+    ? body.identifier.trim()
+    : typeof body.email === 'string'
+      ? body.email.trim()
       : '';
   if (!identifier) {
     res.status(400).send({ msg: 'An email or username is required' });
@@ -297,7 +368,12 @@ apiRouter.get('/friends/:email/messages', verifyAuth, async (req, res) => {
     res.status(403).send({ msg: 'Messages are only available between friends' });
     return;
   }
-  res.send(await DB.getMessages(req.user.email, friendEmail));
+  const beforeId = req.query.before;
+  if (beforeId !== undefined && !/^[a-f\d]{24}$/i.test(beforeId)) {
+    res.status(400).send({ msg: 'Invalid message cursor' });
+    return;
+  }
+  res.send(await DB.getMessages(req.user.email, friendEmail, beforeId));
 });
 
 apiRouter.put('/friends/:email/read', verifyAuth, async (req, res) => {
@@ -318,7 +394,7 @@ apiRouter.put('/friends/:email/read', verifyAuth, async (req, res) => {
   res.status(204).end();
 });
 
-apiRouter.post('/friends/:email/messages', verifyAuth, async (req, res) => {
+apiRouter.post('/friends/:email/messages', verifyAuth, messageRateLimit, async (req, res) => {
   const friendEmail = req.params.email;
   if (!await DB.areFriends(req.user.email, friendEmail)) {
     res.status(403).send({ msg: 'Messages are only available between friends' });
@@ -342,6 +418,11 @@ apiRouter.post('/friends/:email/messages', verifyAuth, async (req, res) => {
       res.status(400).send({ msg: 'A verse reference, text, and translation are required' });
       return;
     }
+    if (reference.length > 120 || verseText.length > maxMessageLength ||
+        translation.length > 40) {
+      res.status(400).send({ msg: 'The shared verse exceeds a supported length' });
+      return;
+    }
     if (note.length > 1000) {
       res.status(400).send({ msg: 'A verse note cannot exceed 1000 characters' });
       return;
@@ -361,6 +442,10 @@ apiRouter.post('/friends/:email/messages', verifyAuth, async (req, res) => {
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (!text) {
     res.status(400).send({ msg: 'A message cannot be empty' });
+    return;
+  }
+  if (text.length > maxMessageLength) {
+    res.status(400).send({ msg: `A message cannot exceed ${maxMessageLength} characters` });
     return;
   }
 
@@ -441,6 +526,10 @@ function normalizeUsername(value) {
     : '';
 }
 
+function normalizeEmail(value) {
+  return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
 // Find a user by a property such as email or authentication token.
 async function findUser(field, value) {
   if (!value) {
@@ -449,7 +538,145 @@ async function findUser(field, value) {
   if (field === 'token') {
     return DB.getUserByToken(value);
   }
+  if (field === 'email') {
+    return DB.getUserByEmail(normalizeEmail(value));
+  }
   return DB.getUser(value);
+}
+
+function createRateLimiter(keyForRequest, maximum, windowMilliseconds) {
+  const attempts = new Map();
+  const limiter = (req, res, next) => {
+    const key = keyForRequest(req);
+    if (!key) {
+      next();
+      return;
+    }
+
+    const now = Date.now();
+    let attempt = attempts.get(key);
+    if (!attempt || now - attempt.startedAt >= windowMilliseconds) {
+      if (!attempt && attempts.size >= 10000) {
+        for (const [storedKey, storedAttempt] of attempts) {
+          if (now - storedAttempt.startedAt >= windowMilliseconds) {
+            attempts.delete(storedKey);
+          }
+        }
+      }
+      if (!attempt && attempts.size >= 10000) {
+        attempts.delete(attempts.keys().next().value);
+      }
+      attempt = { startedAt: now, count: 0 };
+      attempts.set(key, attempt);
+    }
+
+    if (attempt.count >= maximum) {
+      const retryAfter = Math.ceil(
+        (windowMilliseconds - (now - attempt.startedAt)) / 1000
+      );
+      res.set('Retry-After', String(retryAfter));
+      res.status(429).send({ msg: 'Too many requests. Try again later.' });
+      return;
+    }
+
+    attempt.count += 1;
+    next();
+  };
+  limiter.reset = (key) => attempts.delete(key);
+  return limiter;
+}
+
+function parseReadingDate(dateKey) {
+  if (typeof dateKey !== 'string' || !/^\d{4}-\d{1,2}-\d{1,2}$/.test(dateKey)) {
+    return null;
+  }
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 &&
+    date.getDate() === day
+    ? date
+    : null;
+}
+
+function isValidReadingDate(dateKey) {
+  return Boolean(parseReadingDate(dateKey));
+}
+
+function isValidIsoDate(dateKey) {
+  if (typeof dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+    return false;
+  }
+  const date = new Date(`${dateKey}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === dateKey;
+}
+
+function isCurrentReadingDate(dateKey) {
+  const date = parseReadingDate(dateKey);
+  if (!date) return false;
+  const today = new Date();
+  const dayDifference = Math.abs(
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) -
+    Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())
+  ) / (24 * 60 * 60 * 1000);
+  return dayDifference <= 1;
+}
+
+function getExpectedReadingCount(readingDate, plan, planStartDate) {
+  if (plan === weekdayPlan) return 1;
+  if (!isValidIsoDate(planStartDate)) return 0;
+
+  const reading = parseReadingDate(readingDate);
+  const [year, month, day] = planStartDate.split('-').map(Number);
+  const startDay = Date.UTC(year, month - 1, day);
+  const readingDay = Date.UTC(
+    reading.getFullYear(),
+    reading.getMonth(),
+    reading.getDate()
+  );
+  const dayIndex = Math.floor((readingDay - startDay) / (24 * 60 * 60 * 1000));
+  if (dayIndex < 0 || dayIndex >= 90) return 0;
+  return dayIndex % 9 === 8 ? 2 : 3;
+}
+
+function getReadingDateKey(date) {
+  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+}
+
+function previousCalendarDay(date) {
+  const previous = new Date(date);
+  previous.setDate(previous.getDate() - 1);
+  return previous;
+}
+
+function previousWeekday(date) {
+  let previous = previousCalendarDay(date);
+  while (previous.getDay() === 0 || previous.getDay() === 6) {
+    previous = previousCalendarDay(previous);
+  }
+  return previous;
+}
+
+function calculateStreak(completedDates, readingDate, plan) {
+  const dates = new Set(completedDates);
+  let cursor = parseReadingDate(readingDate);
+  if (plan === sprintPlan) {
+    if (!dates.has(getReadingDateKey(cursor))) cursor = previousCalendarDay(cursor);
+    let streak = 0;
+    while (dates.has(getReadingDateKey(cursor))) {
+      streak += 1;
+      cursor = previousCalendarDay(cursor);
+    }
+    return streak;
+  }
+
+  if (cursor.getDay() === 0 || cursor.getDay() === 6) cursor = previousWeekday(cursor);
+  if (!dates.has(getReadingDateKey(cursor))) cursor = previousWeekday(cursor);
+  let streak = 0;
+  while (dates.has(getReadingDateKey(cursor))) {
+    streak += 1;
+    cursor = previousWeekday(cursor);
+  }
+  return streak;
 }
 
 // Store the session token in a secure, HTTP-only cookie.

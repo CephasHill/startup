@@ -45,6 +45,7 @@ export function Friends({ userEmail, userName }) {
   const [newFriendIdentifier, setNewFriendIdentifier] = useState('');
   const [selectedFriendEmail, setSelectedFriendEmail] = useState('');
   const [messages, setMessages] = useState([]);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [activities, setActivities] = useState([]);
   const [unreadCounts, setUnreadCounts] = useState({});
   const [friendTyping, setFriendTyping] = useState(false);
@@ -52,9 +53,11 @@ export function Friends({ userEmail, userName }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [messagesLoading, setMessagesLoading] = useState(false);
+  const [olderMessagesLoading, setOlderMessagesLoading] = useState(false);
   const [liveStatus, setLiveStatus] = useState('connecting');
   const selectedFriendEmailRef = useRef('');
   const conversationBodyRef = useRef(null);
+  const scrollPositionBeforePrependRef = useRef(null);
   const socketRef = useRef(null);
   const typingTimeoutRef = useRef(null);
   const friendTypingTimeoutRef = useRef(null);
@@ -275,13 +278,17 @@ export function Friends({ userEmail, userName }) {
             .then(async (response) => {
               const result = await response.json();
               if (!response.ok) throw new Error(result.msg || 'Unable to refresh messages');
+              if (!Array.isArray(result.messages)) {
+                throw new Error('Unable to refresh messages');
+              }
               return result;
             })
-            .then((loadedMessages) => {
+            .then(({ messages: loadedMessages, hasMore }) => {
               if (!stopped) {
                 setMessages((currentMessages) => (
                   mergeMessages(currentMessages, loadedMessages)
                 ));
+                setHasMoreMessages(Boolean(hasMore));
               }
               return markConversationRead(friendEmail);
             })
@@ -479,16 +486,22 @@ export function Friends({ userEmail, userName }) {
 
     let cancelled = false;
     setMessages([]);
+    setHasMoreMessages(false);
+    scrollPositionBeforePrependRef.current = null;
     setMessagesLoading(true);
     fetch(`/api/friends/${encodeURIComponent(selectedFriendEmail)}/messages`)
       .then(async (response) => {
         const result = await response.json();
         if (!response.ok) throw new Error(result.msg || 'Unable to load messages');
+        if (!Array.isArray(result.messages)) {
+          throw new Error('Unable to load messages');
+        }
         return result;
       })
-      .then((loadedMessages) => {
+      .then(({ messages: loadedMessages, hasMore }) => {
         if (cancelled) return undefined;
         setMessages(loadedMessages);
+        setHasMoreMessages(Boolean(hasMore));
         return markConversationRead(selectedFriendEmail);
       })
       .then(() => {
@@ -514,9 +527,50 @@ export function Friends({ userEmail, userName }) {
   useLayoutEffect(() => {
     const conversationBody = conversationBodyRef.current;
     if (conversationBody && selectedFriendEmail && !messagesLoading) {
+      if (scrollPositionBeforePrependRef.current) {
+        const previousPosition = scrollPositionBeforePrependRef.current;
+        conversationBody.scrollTop = previousPosition.scrollTop +
+          conversationBody.scrollHeight - previousPosition.scrollHeight;
+        scrollPositionBeforePrependRef.current = null;
+        return;
+      }
       conversationBody.scrollTop = conversationBody.scrollHeight;
     }
   }, [messages, messagesLoading, selectedFriendEmail]);
+
+  async function loadOlderMessages() {
+    const oldestMessage = messages[0];
+    if (!oldestMessage || olderMessagesLoading || !hasMoreMessages) return;
+
+    const conversationBody = conversationBodyRef.current;
+    if (conversationBody) {
+      scrollPositionBeforePrependRef.current = {
+        scrollHeight: conversationBody.scrollHeight,
+        scrollTop: conversationBody.scrollTop,
+      };
+    }
+
+    setOlderMessagesLoading(true);
+    try {
+      const response = await fetch(
+        `/api/friends/${encodeURIComponent(selectedFriendEmail)}/messages?before=${
+          encodeURIComponent(oldestMessage.id)
+        }`
+      );
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.msg || 'Unable to load older messages');
+      if (!Array.isArray(result.messages)) throw new Error('Unable to load older messages');
+      if (selectedFriendEmailRef.current !== selectedFriendEmail) return;
+
+      setMessages((currentMessages) => mergeMessages(result.messages, currentMessages));
+      setHasMoreMessages(Boolean(result.hasMore));
+    } catch (loadError) {
+      scrollPositionBeforePrependRef.current = null;
+      setError(loadError.message);
+    } finally {
+      setOlderMessagesLoading(false);
+    }
+  }
 
   async function sendFriendRequest(event) {
     event.preventDefault();
@@ -569,9 +623,12 @@ export function Friends({ userEmail, userName }) {
   function openConversation(email) {
     stopTyping();
     clearTimeout(friendTypingTimeoutRef.current);
+    scrollPositionBeforePrependRef.current = null;
+    setOlderMessagesLoading(false);
     setFriendTyping(false);
     selectedFriendEmailRef.current = email;
     setSelectedFriendEmail(email);
+    setHasMoreMessages(false);
     setError('');
     setNotice('');
   }
@@ -595,6 +652,9 @@ export function Friends({ userEmail, userName }) {
       selectedFriendEmailRef.current = '';
       setSelectedFriendEmail('');
       setMessages([]);
+      setHasMoreMessages(false);
+      scrollPositionBeforePrependRef.current = null;
+      setOlderMessagesLoading(false);
       setMessageText('');
       clearTimeout(friendTypingTimeoutRef.current);
       setFriendTyping(false);
@@ -799,6 +859,16 @@ export function Friends({ userEmail, userName }) {
                   </header>
 
                   <div className="dm-conversation-body" ref={conversationBodyRef}>
+                    {hasMoreMessages && (
+                      <button
+                        className="btn btn-link d-block mx-auto"
+                        type="button"
+                        onClick={loadOlderMessages}
+                        disabled={olderMessagesLoading || messagesLoading}
+                      >
+                        {olderMessagesLoading ? 'Loading older messages...' : 'Load older messages'}
+                      </button>
+                    )}
                     {messagesLoading ? (
                       <p className="dm-message-placeholder">Loading messages...</p>
                     ) : messages.length === 0 ? (
@@ -860,6 +930,7 @@ export function Friends({ userEmail, userName }) {
                       value={messageText}
                       onChange={handleMessageTextChange}
                       onBlur={stopTyping}
+                      maxLength={4000}
                       required
                       disabled={messagesLoading}
                       placeholder="Write a message..."

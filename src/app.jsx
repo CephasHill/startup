@@ -63,8 +63,8 @@ export default function App() {
 
   return (
   <BrowserRouter>
-    <SettingsProvider>
-      <ProgressProvider authenticated={Boolean(userEmail)}>
+    <SettingsProvider key={userEmail || 'anonymous'}>
+      <ProgressProvider key={userEmail || 'anonymous'} userEmail={userEmail}>
         <div className="body">
       <header>
         <nav className="navbar navbar-expand-sm navbar-dark">

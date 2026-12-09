@@ -1,4 +1,4 @@
-const { MongoClient } = require('mongodb');
+const { MongoClient, ObjectId } = require('mongodb');
 const config = require('./dbConfig.json');
 
 const username = encodeURIComponent(config.userName);
@@ -215,7 +215,13 @@ async function acceptFriendRequest(recipientEmail, requesterEmail) {
       $addToSet: { friends: requesterEmail },
     }
   );
-  return result.matchedCount > 0;
+  if (result.matchedCount === 0) return false;
+
+  await userCollection.updateOne(
+    { email: requesterEmail },
+    { $pull: { friendRequests: recipientEmail } }
+  );
+  return true;
 }
 
 async function areFriends(firstEmail, secondEmail) {
@@ -236,28 +242,61 @@ async function removeFriend(firstEmail, secondEmail) {
   const [firstUpdate, secondUpdate] = await Promise.all([
     userCollection.updateOne(
       { email: firstEmail },
-      { $pull: { friends: secondEmail } }
+      {
+        $pull: {
+          friends: secondEmail,
+          friendRequests: secondEmail,
+        },
+      }
     ),
     userCollection.updateOne(
       { email: secondEmail },
-      { $pull: { friends: firstEmail } }
+      {
+        $pull: {
+          friends: firstEmail,
+          friendRequests: firstEmail,
+        },
+      }
     ),
   ]);
   return firstUpdate.modifiedCount > 0 || secondUpdate.modifiedCount > 0;
 }
 
-async function getMessages(firstEmail, secondEmail) {
-  const messages = await messageCollection.find({
+async function getMessages(firstEmail, secondEmail, beforeId) {
+  const conversation = {
     $or: [
       { senderEmail: firstEmail, recipientEmail: secondEmail },
       { senderEmail: secondEmail, recipientEmail: firstEmail },
     ],
-  })
-    .sort({ sentAt: -1 })
-    .limit(100)
-    .toArray();
+  };
+  const query = { ...conversation };
 
-  return messages.reverse().map((message) => ({
+  if (beforeId) {
+    if (!ObjectId.isValid(beforeId)) {
+      throw new Error('Invalid message cursor');
+    }
+
+    const cursorId = new ObjectId(beforeId);
+    const cursorMessage = await messageCollection.findOne(
+      { ...conversation, _id: cursorId },
+      { projection: { sentAt: 1 } }
+    );
+    if (!cursorMessage) return { messages: [], hasMore: false };
+
+    query.$and = [{
+      $or: [
+        { sentAt: { $lt: cursorMessage.sentAt } },
+        { sentAt: cursorMessage.sentAt, _id: { $lt: cursorId } },
+      ],
+    }];
+  }
+
+  const page = await messageCollection.find(query)
+    .sort({ sentAt: -1, _id: -1 })
+    .limit(101)
+    .toArray();
+  const hasMore = page.length > 100;
+  const messages = page.slice(0, 100).reverse().map((message) => ({
     id: message._id.toString(),
     senderEmail: message.senderEmail,
     recipientEmail: message.recipientEmail,
@@ -267,25 +306,26 @@ async function getMessages(firstEmail, secondEmail) {
     sentAt: message.sentAt,
     readAt: message.readAt,
   }));
+
+  return { messages, hasMore };
 }
 
 async function getUnreadMessageCounts(email) {
   const friends = await getFriends(email);
   if (friends.length === 0) return [];
 
-  const unreadMessages = await messageCollection.find({
-    recipientEmail: email,
-    senderEmail: { $in: friends },
-    readAt: { $exists: false },
-  }, {
-    projection: { senderEmail: 1, _id: 0 },
-  }).toArray();
-  const counts = new Map();
-  unreadMessages.forEach(({ senderEmail }) => {
-    counts.set(senderEmail, (counts.get(senderEmail) || 0) + 1);
-  });
+  const counts = await messageCollection.aggregate([
+    {
+      $match: {
+        recipientEmail: email,
+        senderEmail: { $in: friends },
+        readAt: { $exists: false },
+      },
+    },
+    { $group: { _id: '$senderEmail', count: { $sum: 1 } } },
+  ]).toArray();
 
-  return Array.from(counts, ([friendEmail, count]) => ({ friendEmail, count }));
+  return counts.map(({ _id: friendEmail, count }) => ({ friendEmail, count }));
 }
 
 function markMessagesRead(recipientEmail, senderEmail, readAt) {

@@ -4,13 +4,8 @@ import {
   getReadingDateKey,
   SPRINT_PLAN,
 } from '../data/readingPlan';
+import { getProgressStorageKey, getSavedProgress } from '../data/progressStorage';
 import { useSettings } from './SettingsContext';
-
-const progressStorageKey = 'nt-connect-progress';
-
-function getSavedProgress() {
-  return JSON.parse(localStorage.getItem(progressStorageKey) || 'null') || {};
-}
 
 function parseDateKey(dateKey) {
   const [year, month, day] = dateKey.split('-').map(Number);
@@ -68,8 +63,9 @@ function calculateStreak(completedDates, readingDate, plan) {
   return streak;
 }
 
-export function ProgressProvider({ children, authenticated = false }) {
-  const savedProgress = getSavedProgress();
+export function ProgressProvider({ children, userEmail = null }) {
+  const savedProgress = getSavedProgress(userEmail);
+  const progressStorageKey = getProgressStorageKey(userEmail);
   const { plan, planStartDate } = useSettings();
   const currentDate = new Date();
   const readingDate = getReadingDateKey(currentDate);
@@ -78,7 +74,9 @@ export function ProgressProvider({ children, authenticated = false }) {
   ), [plan, planStartDate, readingDate]);
   const [completedReadings, setCompletedReadings] = useState(() => (
     savedProgress.readingDate === readingDate
-      ? (savedProgress.completedReadings || []).filter((id) => assignedReadingIds.includes(id))
+      ? (Array.isArray(savedProgress.completedReadings)
+        ? savedProgress.completedReadings
+        : []).filter((id) => assignedReadingIds.includes(id))
       : []
   ));
   const validCompletedReadings = useMemo(() => (
@@ -86,23 +84,29 @@ export function ProgressProvider({ children, authenticated = false }) {
   ), [assignedReadingIds, completedReadings]);
   const allAssignedReadingsComplete = assignedReadingIds.length > 0 &&
     assignedReadingIds.every((id) => validCompletedReadings.includes(id));
-  const [completedDates, setCompletedDates] = useState(savedProgress.completedDates || []);
-  const [streak, setStreak] = useState(savedProgress.streak || 0);
-  const [progressLoaded, setProgressLoaded] = useState(false);
+  const [completedDates, setCompletedDates] = useState(
+    Array.isArray(savedProgress.completedDates) ? savedProgress.completedDates : []
+  );
+  const [streak, setStreak] = useState(
+    Number.isSafeInteger(savedProgress.streak) ? savedProgress.streak : 0
+  );
+  const [progressLoaded, setProgressLoaded] = useState(!userEmail);
+  const [progressError, setProgressError] = useState('');
 
   useEffect(() => {
-    if (!authenticated) {
+    if (!userEmail) {
       setProgressLoaded(true);
       return;
     }
 
     setProgressLoaded(false);
+    setProgressError('');
     let cancelled = false;
 
     fetch('/api/progress')
       .then((response) => {
         if (response.status === 401) {
-          return {};
+          throw new Error('Your session expired. Log in again to load reading progress.');
         }
         if (!response.ok) {
           throw new Error('Unable to load reading progress');
@@ -113,7 +117,9 @@ export function ProgressProvider({ children, authenticated = false }) {
         if (cancelled) return;
 
         const serverProgress = progress.readingDate === readingDate
-          ? (progress.completedReadings || []).filter((id) => assignedReadingIds.includes(id))
+          ? (Array.isArray(progress.completedReadings)
+            ? progress.completedReadings
+            : []).filter((id) => assignedReadingIds.includes(id))
           : [];
         const serverCompletedDates = Array.isArray(progress.completedDates)
           ? progress.completedDates
@@ -125,14 +131,14 @@ export function ProgressProvider({ children, authenticated = false }) {
         setStreak(calculateStreak(serverCompletedDates, readingDate, plan));
         setProgressLoaded(true);
       })
-      .catch(() => {
-        if (!cancelled) setProgressLoaded(true);
+      .catch((loadError) => {
+        if (!cancelled) setProgressError(loadError.message);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [assignedReadingIds, authenticated, readingDate]);
+  }, [assignedReadingIds, userEmail, readingDate]);
 
   useEffect(() => {
     setCompletedReadings((currentReadings) => (
@@ -189,7 +195,7 @@ export function ProgressProvider({ children, authenticated = false }) {
     }
     const normalizedDates = Array.from(nextCompletedDates);
     const nextStreak = calculateStreak(normalizedDates, readingDate, plan);
-    const currentProgress = getSavedProgress();
+    const currentProgress = getSavedProgress(userEmail);
     const nextProgress = {
       ...currentProgress,
       completedReadings: validCompletedReadings,
@@ -200,27 +206,38 @@ export function ProgressProvider({ children, authenticated = false }) {
       planStartDate,
     };
 
-    localStorage.setItem(progressStorageKey, JSON.stringify(nextProgress));
+    try {
+      localStorage.setItem(progressStorageKey, JSON.stringify(nextProgress));
+    } catch (storageError) {
+      setProgressError('Unable to save reading progress in this browser');
+    }
 
-    if (authenticated) {
+    if (userEmail) {
       fetch('/api/progress', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(nextProgress),
-      }).catch((error) => {
-        console.error('Unable to save reading progress', error);
-      });
+      })
+        .then((response) => {
+          if (!response.ok) {
+            throw new Error('Unable to save reading progress');
+          }
+          setProgressError('');
+        })
+        .catch((saveError) => {
+          setProgressError(saveError.message);
+        });
     }
   }, [
     allAssignedReadingsComplete,
     assignedReadingIds,
-    authenticated,
     completedDates,
     validCompletedReadings,
     plan,
     planStartDate,
     progressLoaded,
     readingDate,
+    userEmail,
   ]);
 
   return (
@@ -229,6 +246,11 @@ export function ProgressProvider({ children, authenticated = false }) {
       setCompletedReadings,
       streak,
     }}>
+      {progressError && (
+        <p className="container alert alert-warning mt-3" role="alert">
+          {progressError}. Refresh the page to retry synchronization.
+        </p>
+      )}
       {children}
     </ProgressContext.Provider>
   );

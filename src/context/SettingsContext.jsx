@@ -6,13 +6,17 @@ import {
   PLAN_OPTIONS,
   WEEKDAY_PLAN,
 } from '../data/readingPlan';
+import { readStoredJson } from '../data/storage';
 
 const progressStorageKey = 'nt-connect-progress';
 
 const SettingsContext = createContext(null);
 
 function getSavedProgress() {
-  return JSON.parse(localStorage.getItem(progressStorageKey) || 'null') || {};
+  const savedProgress = readStoredJson(progressStorageKey, {});
+  return savedProgress && typeof savedProgress === 'object' && !Array.isArray(savedProgress)
+    ? savedProgress
+    : {};
 }
 
 function getSavedPlan() {
@@ -36,7 +40,7 @@ export function SettingsProvider({ children }) {
 
   const changePlan = (nextPlan) => {
     setPlan(nextPlan);
-    const savedProgress = JSON.parse(localStorage.getItem(progressStorageKey) || 'null') || {};
+    const savedProgress = getSavedProgress();
     localStorage.setItem(progressStorageKey, JSON.stringify({ ...savedProgress, plan: nextPlan }));
   };
 

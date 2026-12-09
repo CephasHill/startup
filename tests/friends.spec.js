@@ -98,30 +98,33 @@ test('reader can open a friend conversation and send a message', async ({ page }
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify([
-          {
-            id: 'verse-note-1',
-            senderEmail: friendEmail,
-            recipientEmail: userEmail,
-            kind: 'verse',
-            verse: {
-              reference: 'John 1:1',
-              text: 'In the beginning was the Word.',
-              translation: 'BSB',
-              note: 'This reminds me of the opening of Genesis.',
+        body: JSON.stringify({
+          messages: [
+            {
+              id: 'verse-note-1',
+              senderEmail: friendEmail,
+              recipientEmail: userEmail,
+              kind: 'verse',
+              verse: {
+                reference: 'John 1:1',
+                text: 'In the beginning was the Word.',
+                translation: 'BSB',
+                note: 'This reminds me of the opening of Genesis.',
+              },
+              sentAt: new Date(historyStartedAt - 1000).toISOString(),
             },
-            sentAt: new Date(historyStartedAt - 1000).toISOString(),
-          },
-          ...olderMessages,
-          {
-            id: 'most-recent-message',
-            senderEmail: friendEmail,
-            recipientEmail: userEmail,
-            kind: 'text',
-            text: 'The most recent saved message.',
-            sentAt: new Date(historyStartedAt + 25000).toISOString(),
-          },
-        ]),
+            ...olderMessages,
+            {
+              id: 'most-recent-message',
+              senderEmail: friendEmail,
+              recipientEmail: userEmail,
+              kind: 'text',
+              text: 'The most recent saved message.',
+              sentAt: new Date(historyStartedAt + 25000).toISOString(),
+            },
+          ],
+          hasMore: false,
+        }),
       });
       return;
     }
@@ -333,7 +336,7 @@ test('reader can remove a friend and see live removals from others', async ({ pa
   await page.route('**/api/friends/*/messages', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: '[]',
+    body: JSON.stringify({ messages: [], hasMore: false }),
   }));
   await page.route('**/api/friends/*/read', (route) => route.fulfill({
     status: 204,
@@ -447,4 +450,75 @@ test('reader can share a selected verse from the library', async ({ page }) => {
       note,
     },
   });
+});
+
+test('reader can load older messages without losing the current conversation', async ({ page }) => {
+  const userEmail = 'reader@example.test';
+  const friendEmail = 'friend@example.test';
+  const allMessages = Array.from({ length: 105 }, (_unused, index) => ({
+    id: index.toString(16).padStart(24, '0'),
+    senderEmail: friendEmail,
+    recipientEmail: userEmail,
+    kind: 'text',
+    text: `Saved message ${index + 1}`,
+    sentAt: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+  }));
+
+  await mockWebSocket(page);
+  await page.route('**/api/auth/me', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ email: userEmail, username: 'reader' }),
+  }));
+  await page.route('**/api/progress', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: '{}',
+  }));
+  await page.route('**/api/friends', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify([{ email: friendEmail, username: 'friend' }]),
+  }));
+  await page.route('**/api/friends/requests', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: '[]',
+  }));
+  await page.route('**/api/friends/activity', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: '[]',
+  }));
+  await page.route('**/api/friends/unread', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: '[]',
+  }));
+  await page.route('**/api/friends/*/read', (route) => route.fulfill({
+    status: 204,
+    body: '',
+  }));
+  await page.route('**/api/friends/*/messages**', async (route) => {
+    const before = new URL(route.request().url()).searchParams.get('before');
+    const messages = before ? allMessages.slice(0, 5) : allMessages.slice(5);
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ messages, hasMore: !before }),
+    });
+  });
+
+  await page.goto('/friends');
+  await page.getByRole('button', { name: 'Open conversation with @friend' }).click();
+  await expect(page.getByText('Saved message 6', { exact: true })).toBeVisible();
+  await expect(page.getByText('Saved message 5', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Load older messages' }).click();
+  await expect(page.getByText('Saved message 1', { exact: true })).toBeVisible();
+  await expect(page.getByText('Saved message 105', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Load older messages' })).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveAttribute(
+    'maxlength',
+    '4000'
+  );
 });

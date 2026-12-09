@@ -126,7 +126,13 @@ jest.mock('./database', () => ({
       (email) => email !== requesterEmail
     );
     recipient.friends = recipient.friends || [];
-    recipient.friends.push(requesterEmail);
+    if (!recipient.friends.includes(requesterEmail)) {
+      recipient.friends.push(requesterEmail);
+    }
+    const requester = mockUsers.get(requesterEmail);
+    requester.friendRequests = (requester.friendRequests || []).filter(
+      (email) => email !== recipientEmail
+    );
     return true;
   }),
   areFriends: jest.fn(async (firstEmail, secondEmail) => (
@@ -141,15 +147,34 @@ jest.mock('./database', () => ({
     const secondFriends = second.friends || [];
     first.friends = firstFriends.filter((email) => email !== secondEmail);
     second.friends = secondFriends.filter((email) => email !== firstEmail);
+    first.friendRequests = (first.friendRequests || []).filter(
+      (email) => email !== secondEmail
+    );
+    second.friendRequests = (second.friendRequests || []).filter(
+      (email) => email !== firstEmail
+    );
     return first.friends.length !== firstFriends.length ||
       second.friends.length !== secondFriends.length;
   }),
-  getMessages: jest.fn(async (firstEmail, secondEmail) => (
-    mockMessages.filter((message) => (
+  getMessages: jest.fn(async (firstEmail, secondEmail, beforeId) => {
+    const conversationMessages = mockMessages.filter((message) => (
       (message.senderEmail === firstEmail && message.recipientEmail === secondEmail) ||
       (message.senderEmail === secondEmail && message.recipientEmail === firstEmail)
-    ))
-  )),
+    )).sort((first, second) => second.sentAt - first.sentAt);
+    const beforeIndex = beforeId
+      ? conversationMessages.findIndex((message) => message.id === beforeId)
+      : -1;
+    const olderMessages = beforeIndex >= 0
+      ? conversationMessages.slice(beforeIndex + 1)
+      : conversationMessages;
+    const page = olderMessages.slice(0, 101);
+    const hasMore = page.length > 100;
+    const messages = page.slice(0, 100).reverse();
+    return {
+      messages,
+      hasMore,
+    };
+  }),
   getUnreadMessageCounts: jest.fn(async (email) => {
     const ownFriends = mockUsers.get(email).friends || [];
     const acceptedBy = Array.from(mockUsers.values())
@@ -216,6 +241,17 @@ function getCredentials() {
   };
 }
 
+function getReadingDate() {
+  const date = new Date();
+  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+}
+
+function getIsoDate(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${
+    String(date.getDate()).padStart(2, '0')
+  }`;
+}
+
 async function createUser() {
   const credentials = getCredentials();
   const response = await request(app).post('/api/auth/create').send(credentials);
@@ -242,6 +278,30 @@ test('creates an account and rejects duplicate registration', async () => {
     username: 'different_name',
   });
   expect(duplicate.status).toBe(409);
+});
+
+test('normalizes email casing for registration, duplicate checks, and login', async () => {
+  const email = 'Mixed.Case@Example.test';
+  const created = await request(app)
+    .post('/api/auth/create')
+    .send({ email, password: 'a-test-password', username: 'mixed_case' });
+
+  expect(created.status).toBe(200);
+  expect(created.body.email).toBe(email.toLowerCase());
+
+  const duplicate = await request(app)
+    .post('/api/auth/create')
+    .send({
+      email: email.toLowerCase(),
+      password: 'another-password',
+      username: 'another_reader',
+    });
+  expect(duplicate.status).toBe(409);
+
+  const login = await request(app)
+    .post('/api/auth/login')
+    .send({ email: email.toUpperCase(), password: 'a-test-password' });
+  expect(login.status).toBe(200);
 });
 
 test('requires a valid unique username when creating an account', async () => {
@@ -334,7 +394,15 @@ test('returns the authenticated profile and persists progress', async () => {
   expect(profile.status).toBe(200);
   expect(profile.body).toEqual({ email, username: expect.any(String) });
 
-  const progress = { completedReadings: ['matthew-1'], streak: 1 };
+  const readingDate = getReadingDate();
+  const progress = {
+    completedReadings: ['matthew-1'],
+    completedDates: [],
+    streak: 0,
+    readingDate,
+    plan: '5x5 Weekday Plan',
+    planStartDate: getIsoDate(),
+  };
   const savedProgress = await request(app)
     .put('/api/progress')
     .set('Cookie', cookie)
@@ -346,6 +414,36 @@ test('returns the authenticated profile and persists progress', async () => {
   expect(loadedProgress.body).toEqual(progress);
 });
 
+test('rejects forged historical completion dates and derives streaks on the server', async () => {
+  const reader = await createUser();
+  const cookie = reader.response.headers['set-cookie'];
+  const readingDate = getReadingDate();
+  const progress = {
+    completedReadings: ['john-1'],
+    completedDates: [readingDate],
+    streak: 999,
+    readingDate,
+    plan: '5x5 Weekday Plan',
+    planStartDate: getIsoDate(),
+  };
+
+  const saved = await request(app)
+    .put('/api/progress')
+    .set('Cookie', cookie)
+    .send(progress);
+  expect(saved.status).toBe(200);
+  expect(saved.body.streak).toBe(1);
+
+  const forgedHistory = await request(app)
+    .put('/api/progress')
+    .set('Cookie', cookie)
+    .send({
+      ...progress,
+      completedDates: [...progress.completedDates, '2000-1-1'],
+    });
+  expect(forgedHistory.status).toBe(400);
+});
+
 test('broadcasts a newly completed reading to friends only once', async () => {
   const reader = await createUser();
   const friend = await createUser();
@@ -355,13 +453,21 @@ test('broadcasts a newly completed reading to friends only once', async () => {
   const friendCookie = friend.response.headers['set-cookie'];
   const unrelatedCookie = unrelatedUser.response.headers['set-cookie'];
   const sendToUser = jest.spyOn(realtime, 'sendToUser').mockImplementation(() => {});
-  const readingDate = '2026-12-08';
+  const readingDate = getReadingDate();
+  const planStartDate = getIsoDate();
 
   try {
     await request(app)
       .put('/api/progress')
       .set('Cookie', cookie)
-      .send({ completedDates: [], completedReadings: [], readingDate, streak: 0 });
+      .send({
+        completedDates: [],
+        completedReadings: [],
+        readingDate,
+        streak: 0,
+        plan: '5x5 Weekday Plan',
+        planStartDate,
+      });
     expect(sendToUser).not.toHaveBeenCalled();
 
     await request(app)
@@ -371,7 +477,9 @@ test('broadcasts a newly completed reading to friends only once', async () => {
         completedDates: [readingDate],
         completedReadings: ['john-1'],
         readingDate,
-        streak: 1,
+        streak: 999,
+        plan: '5x5 Weekday Plan',
+        planStartDate,
       });
     expect(sendToUser).toHaveBeenCalledTimes(1);
     expect(sendToUser).toHaveBeenCalledWith(
@@ -393,7 +501,9 @@ test('broadcasts a newly completed reading to friends only once', async () => {
         completedDates: [readingDate],
         completedReadings: ['john-1'],
         readingDate,
-        streak: 1,
+        streak: 999,
+        plan: '5x5 Weekday Plan',
+        planStartDate,
       });
     expect(sendToUser).toHaveBeenCalledTimes(1);
 
@@ -475,6 +585,46 @@ test('friend requests require authentication and support the request lifecycle',
   expect(recipientFriends.body).toEqual([
     { email: requester.email, username: requester.username },
   ]);
+});
+
+test('reciprocal friend requests are cleared on acceptance and removal', async () => {
+  const firstUser = await createUser();
+  const secondUser = await createUser();
+  const firstCookie = firstUser.response.headers['set-cookie'];
+  const secondCookie = secondUser.response.headers['set-cookie'];
+
+  await request(app)
+    .post('/api/friends/requests')
+    .set('Cookie', firstCookie)
+    .send({ identifier: secondUser.email });
+  await request(app)
+    .post('/api/friends/requests')
+    .set('Cookie', secondCookie)
+    .send({ identifier: firstUser.email });
+
+  const accepted = await request(app)
+    .post(`/api/friends/requests/${encodeURIComponent(firstUser.email)}/accept`)
+    .set('Cookie', secondCookie);
+  expect(accepted.status).toBe(200);
+
+  const firstRequests = await request(app)
+    .get('/api/friends/requests')
+    .set('Cookie', firstCookie);
+  const secondRequests = await request(app)
+    .get('/api/friends/requests')
+    .set('Cookie', secondCookie);
+  expect(firstRequests.body).toEqual([]);
+  expect(secondRequests.body).toEqual([]);
+
+  const removed = await request(app)
+    .delete(`/api/friends/${encodeURIComponent(secondUser.email)}`)
+    .set('Cookie', firstCookie);
+  expect(removed.status).toBe(200);
+
+  const requestsAfterRemoval = await request(app)
+    .get('/api/friends/requests')
+    .set('Cookie', firstCookie);
+  expect(requestsAfterRemoval.body).toEqual([]);
 });
 
 test('existing accounts can claim a unique username once', async () => {
@@ -711,8 +861,9 @@ test('friends can exchange persistent messages, but non-friends cannot', async (
   const received = await request(app)
     .get(`/api/friends/${encodeURIComponent(firstUser.email)}/messages`)
     .set('Cookie', secondCookie);
-  expect(received.body).toHaveLength(1);
-  expect(received.body[0]).toMatchObject({
+  expect(received.body.messages).toHaveLength(1);
+  expect(received.body.hasMore).toBe(false);
+  expect(received.body.messages[0]).toMatchObject({
     senderEmail: firstUser.email,
     recipientEmail: secondUser.email,
     text: 'Let us study John 1 together.',
@@ -735,7 +886,7 @@ test('friends can exchange persistent messages, but non-friends cannot', async (
   const messagesWithVerse = await request(app)
     .get(`/api/friends/${encodeURIComponent(firstUser.email)}/messages`)
     .set('Cookie', secondCookie);
-  expect(messagesWithVerse.body[1]).toMatchObject({ kind: 'verse', verse });
+  expect(messagesWithVerse.body.messages[1]).toMatchObject({ kind: 'verse', verse });
 
   const emptyMessage = await request(app)
     .post(`/api/friends/${encodeURIComponent(secondUser.email)}/messages`)
@@ -763,6 +914,74 @@ test('friends can exchange persistent messages, but non-friends cannot', async (
     .set('Cookie', firstCookie)
     .send({ kind: 'verse', verse: { ...verse, note: 42 } });
   expect(invalidNote.status).toBe(400);
+
+  const oversizedText = await request(app)
+    .post(`/api/friends/${encodeURIComponent(secondUser.email)}/messages`)
+    .set('Cookie', firstCookie)
+    .send({ text: 'a'.repeat(4001) });
+  expect(oversizedText.status).toBe(400);
+});
+
+test('message history is paginated and rejects invalid cursors', async () => {
+  const firstUser = await createUser();
+  const secondUser = await createUser();
+  mockUsers.get(secondUser.email).friends = [firstUser.email];
+  const cookie = firstUser.response.headers['set-cookie'];
+  const cursor = '0123456789abcdef01234567';
+  const expectedPage = {
+    messages: [{
+      id: cursor,
+      senderEmail: secondUser.email,
+      recipientEmail: firstUser.email,
+      text: 'Older message',
+      sentAt: expect.any(String),
+    }],
+    hasMore: true,
+  };
+  const getMessages = jest.spyOn(require('./database'), 'getMessages')
+    .mockResolvedValue({
+      ...expectedPage,
+      messages: [{
+        ...expectedPage.messages[0],
+        sentAt: new Date(),
+      }],
+    });
+
+  try {
+    const invalidCursor = await request(app)
+      .get(`/api/friends/${encodeURIComponent(secondUser.email)}/messages?before=not-an-id`)
+      .set('Cookie', cookie);
+    expect(invalidCursor.status).toBe(400);
+
+    const olderPage = await request(app)
+      .get(`/api/friends/${encodeURIComponent(secondUser.email)}/messages?before=${cursor}`)
+      .set('Cookie', cookie);
+    expect(olderPage.status).toBe(200);
+    expect(olderPage.body).toMatchObject(expectedPage);
+    expect(getMessages).toHaveBeenCalledWith(
+      firstUser.email,
+      secondUser.email,
+      cursor
+    );
+  } finally {
+    getMessages.mockRestore();
+  }
+});
+
+test('login attempts are rate limited by normalized email', async () => {
+  const email = `limited-${randomUUID()}@example.test`;
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const response = await request(app)
+      .post('/api/auth/login')
+      .send({ email: email.toUpperCase(), password: 'wrong-password' });
+    expect(response.status).toBe(401);
+  }
+
+  const limited = await request(app)
+    .post('/api/auth/login')
+    .send({ email, password: 'wrong-password' });
+  expect(limited.status).toBe(429);
+  expect(limited.headers['retry-after']).toBeDefined();
 });
 
 test('authenticated friends receive live messages and typing updates', async () => {

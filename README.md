@@ -16,7 +16,7 @@ This project demonstrates a responsive React single-page application, client-sid
 - **Daily reading workflow:** Date-based chapter assignments, completion tracking, and streak-focused dashboard.
 - **Reading experience:** Full New Testament navigation, chapter routes, verse numbering, footnotes, and translation selection.
 - **Responsive interface:** Bootstrap and custom CSS create a consistent experience across desktop and mobile layouts.
-- **Social study:** Users find friends by username or email, receive live friend-request updates, exchange persistent direct messages, and share selected verses with personal notes. Reading activity, typing indicators, read receipts, friend acceptance, and friend removal update live when recipients are connected.
+- **Social study:** Users find friends by username or email, receive live friend-request updates, exchange paginated direct messages, and share selected verses with personal notes. Reading activity, typing indicators, read receipts, friend acceptance, and friend removal update live when recipients are connected.
 - **Maintainable structure:** React components are organized by feature, with shared settings and progress managed through context providers.
 
 ## Run locally
@@ -91,9 +91,11 @@ sequenceDiagram
 - Authentication foundation: A dedicated login experience and course-planned registration and logout flow.
 - Structured Reading Plans: Users can select the 5x5 Weekday Plan or start a 90-Day Sprint on a chosen date. The sprint reads the New Testament in order, assigning three chapters on eight days of each nine-day cycle and two chapters on the ninth, for all 260 chapters over 90 calendar days.
 - Reading Interface: A clean, responsive library canvas to read chapters, complete with footnote support and multiple translations.
-- Friends and direct messages: Users can send friend requests by username or email, accept requests, and remove friends. Existing message history is retained when a friendship ends.
+- Friends and direct messages: Users can send friend requests by username or email, accept requests, and remove friends. Reciprocal requests are reconciled, and existing message history is retained and paginated when a friendship ends.
 - Collaborative study: Friends can exchange text messages and share selected verses with notes from the reading experience. Conversations scroll to the latest message when opened.
 - Live updates: Connected users receive friend requests, friend acceptance/removal, messages, reading-completion activity, typing indicators, and read receipts without refreshing.
+- Account-safe progress: Reading progress is cached per account, validated by the service, and streaks are derived from completed dates. Failed loads are surfaced without overwriting saved server progress.
+- Input safeguards: Email addresses are normalized consistently, message sizes are bounded, and repeated login or message requests are rate limited.
 
 ## Technologies and implementation
 
@@ -102,7 +104,7 @@ The React frontend, Node.js service, authentication flow, Bible API integration,
 - **HTML** - Semantic page structure supports the login, dashboard, reading, library, friends, and about views.
 - **CSS and Bootstrap** - Responsive layouts, accessible contrast, reusable styles, and responsive navigation.
 - **React and React Router** - A Vite-powered single-page application with feature-based components and route-based navigation.
-- **React Context and Hooks** - Shared reading settings and progress state, including persistence in browser local storage.
+- **React Context and Hooks** - Shared reading settings and account-scoped progress state, including persistence in browser local storage and synchronization with MongoDB.
 - **Structured JSON data** - New Testament text and translation data are stored locally for fast chapter navigation without a network dependency.
 - **Service integrations** - A Node.js/Express service provides authentication, progress and social APIs, a proxy endpoint for random New Testament verses, MongoDB persistence, and authenticated WebSocket delivery for friend requests, messages, reading-completion activity, typing indicators, and read receipts.
 
