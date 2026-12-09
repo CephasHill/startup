@@ -20,7 +20,7 @@ export function About() {
     <main className="container page-shell">
       <div className="card content-panel accent-top p-4 p-md-5">
         <p>
-          Building a daily Bible reading habit is hard to do entirely alone. NT Connect turns structured New Testament reading plans into a shared experience. Users can log in, read their daily chapters, track their streaks, connect with friends, exchange messages, and share verses that stand out to them. Live friend updates are a future step toward making this a supportive, community-driven study habit.
+          Building a daily Bible reading habit is hard to do entirely alone. NT Connect offers a 5x5 weekday plan and a date-based 90-day sprint that divides all 260 New Testament chapters into daily readings. Users can log in, track their streaks, connect with friends, exchange messages, and share verses that stand out to them. Live friend activity helps make reading a supportive, community-driven study habit.
         </p>
 
         <div className="quote verse bg-light p-3">

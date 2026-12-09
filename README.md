@@ -89,7 +89,7 @@ sequenceDiagram
 ## Key features
 
 - Authentication foundation: A dedicated login experience and course-planned registration and logout flow.
-- Structured Reading Plans: Users can select different timelines to read the New Testament, such as the weekly 5x5 Weekday Plan (260 chapters over 52 weeks) or the 90-Day Sprint.
+- Structured Reading Plans: Users can select the 5x5 Weekday Plan or start a 90-Day Sprint on a chosen date. The sprint reads the New Testament in order, assigning three chapters on eight days of each nine-day cycle and two chapters on the ninth, for all 260 chapters over 90 calendar days.
 - Reading Interface: A clean, responsive library canvas to read chapters, complete with footnote support and multiple translations.
 - Friends and direct messages: Users can send friend requests by username or email, accept requests, and remove friends. Existing message history is retained when a friendship ends.
 - Collaborative study: Friends can exchange text messages and share selected verses with notes from the reading experience. Conversations scroll to the latest message when opened.

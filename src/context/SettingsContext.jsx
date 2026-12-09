@@ -1,25 +1,53 @@
 import React, { createContext, useContext, useState } from 'react';
 import { BIBLE_VERSIONS, getSavedBibleVersion, saveBibleVersion } from '../data/bible';
+import {
+  getDateInputValue,
+  isValidDateInput,
+  PLAN_OPTIONS,
+  WEEKDAY_PLAN,
+} from '../data/readingPlan';
 
 const progressStorageKey = 'nt-connect-progress';
-const defaultPlan = '5x5 Weekday Plan';
 
 const SettingsContext = createContext(null);
 
-function getSavedPlan() {
-  const savedProgress = JSON.parse(localStorage.getItem(progressStorageKey) || 'null') || {};
+function getSavedProgress() {
+  return JSON.parse(localStorage.getItem(progressStorageKey) || 'null') || {};
+}
 
-  return savedProgress.plan === defaultPlan ? savedProgress.plan : defaultPlan;
+function getSavedPlan() {
+  const savedPlan = getSavedProgress().plan;
+  return PLAN_OPTIONS.some((option) => option.value === savedPlan)
+    ? savedPlan
+    : WEEKDAY_PLAN;
+}
+
+function getSavedPlanStartDate() {
+  const savedStartDate = getSavedProgress().planStartDate;
+  return isValidDateInput(savedStartDate)
+    ? savedStartDate
+    : getDateInputValue();
 }
 
 export function SettingsProvider({ children }) {
   const [bibleVersion, setBibleVersionState] = useState(getSavedBibleVersion);
   const [plan, setPlan] = useState(getSavedPlan);
+  const [planStartDate, setPlanStartDate] = useState(getSavedPlanStartDate);
 
   const changePlan = (nextPlan) => {
     setPlan(nextPlan);
     const savedProgress = JSON.parse(localStorage.getItem(progressStorageKey) || 'null') || {};
     localStorage.setItem(progressStorageKey, JSON.stringify({ ...savedProgress, plan: nextPlan }));
+  };
+
+  const changePlanStartDate = (nextStartDate) => {
+    if (!isValidDateInput(nextStartDate)) return;
+    setPlanStartDate(nextStartDate);
+    const savedProgress = getSavedProgress();
+    localStorage.setItem(
+      progressStorageKey,
+      JSON.stringify({ ...savedProgress, planStartDate: nextStartDate })
+    );
   };
 
   const setBibleVersion = (version) => {
@@ -30,7 +58,14 @@ export function SettingsProvider({ children }) {
   };
 
   return (
-    <SettingsContext.Provider value={{ bibleVersion, setBibleVersion, plan, setPlan: changePlan }}>
+    <SettingsContext.Provider value={{
+      bibleVersion,
+      setBibleVersion,
+      plan,
+      setPlan: changePlan,
+      planStartDate,
+      setPlanStartDate: changePlanStartDate,
+    }}>
       {children}
     </SettingsContext.Provider>
   );

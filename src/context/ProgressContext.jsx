@@ -1,5 +1,10 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { getAssignedReadings, getReadingDateKey } from '../data/readingPlan';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  getAssignedReadings,
+  getReadingDateKey,
+  SPRINT_PLAN,
+} from '../data/readingPlan';
+import { useSettings } from './SettingsContext';
 
 const progressStorageKey = 'nt-connect-progress';
 
@@ -23,9 +28,28 @@ function getPreviousWeekday(date) {
   return previous;
 }
 
-function calculateStreak(completedDates, readingDate) {
+function getPreviousDate(date) {
+  const previous = new Date(date);
+  previous.setDate(previous.getDate() - 1);
+  return previous;
+}
+
+function calculateStreak(completedDates, readingDate, plan) {
   const dates = new Set(completedDates);
   let cursor = parseDateKey(readingDate);
+
+  if (plan === SPRINT_PLAN) {
+    if (!dates.has(getReadingDateKey(cursor))) {
+      cursor = getPreviousDate(cursor);
+    }
+
+    let sprintStreak = 0;
+    while (dates.has(getReadingDateKey(cursor))) {
+      sprintStreak += 1;
+      cursor = getPreviousDate(cursor);
+    }
+    return sprintStreak;
+  }
 
   if (cursor.getDay() === 0 || cursor.getDay() === 6) {
     cursor = getPreviousWeekday(cursor);
@@ -46,15 +70,22 @@ function calculateStreak(completedDates, readingDate) {
 
 export function ProgressProvider({ children, authenticated = false }) {
   const savedProgress = getSavedProgress();
-  const readingDate = getReadingDateKey();
-  const assignedReadingIds = getAssignedReadings().map((reading) => reading.id);
+  const { plan, planStartDate } = useSettings();
+  const currentDate = new Date();
+  const readingDate = getReadingDateKey(currentDate);
+  const assignedReadingIds = useMemo(() => (
+    getAssignedReadings(currentDate, plan, planStartDate).map((reading) => reading.id)
+  ), [plan, planStartDate, readingDate]);
   const [completedReadings, setCompletedReadings] = useState(() => (
     savedProgress.readingDate === readingDate
       ? (savedProgress.completedReadings || []).filter((id) => assignedReadingIds.includes(id))
       : []
   ));
+  const validCompletedReadings = useMemo(() => (
+    completedReadings.filter((id) => assignedReadingIds.includes(id))
+  ), [assignedReadingIds, completedReadings]);
   const allAssignedReadingsComplete = assignedReadingIds.length > 0 &&
-    assignedReadingIds.every((id) => completedReadings.includes(id));
+    assignedReadingIds.every((id) => validCompletedReadings.includes(id));
   const [completedDates, setCompletedDates] = useState(savedProgress.completedDates || []);
   const [streak, setStreak] = useState(savedProgress.streak || 0);
   const [progressLoaded, setProgressLoaded] = useState(false);
@@ -91,7 +122,7 @@ export function ProgressProvider({ children, authenticated = false }) {
             : [];
         setCompletedReadings(serverProgress);
         setCompletedDates(serverCompletedDates);
-        setStreak(calculateStreak(serverCompletedDates, readingDate));
+        setStreak(calculateStreak(serverCompletedDates, readingDate, plan));
         setProgressLoaded(true);
       })
       .catch(() => {
@@ -101,23 +132,32 @@ export function ProgressProvider({ children, authenticated = false }) {
     return () => {
       cancelled = true;
     };
-  }, [authenticated, readingDate]);
+  }, [assignedReadingIds, authenticated, readingDate]);
+
+  useEffect(() => {
+    setCompletedReadings((currentReadings) => (
+      currentReadings.filter((id) => assignedReadingIds.includes(id))
+    ));
+  }, [assignedReadingIds]);
 
   useEffect(() => {
     if (!progressLoaded) return;
 
-    const todayIsComplete = assignedReadingIds.length > 0 &&
-      assignedReadingIds.every((id) => completedReadings.includes(id));
     const nextCompletedDates = new Set(completedDates);
 
-    if (todayIsComplete) {
-      nextCompletedDates.add(readingDate);
-    } else {
-      nextCompletedDates.delete(readingDate);
+    if (assignedReadingIds.length > 0) {
+      const todayIsComplete = assignedReadingIds.every((id) => (
+        validCompletedReadings.includes(id)
+      ));
+      if (todayIsComplete) {
+        nextCompletedDates.add(readingDate);
+      } else {
+        nextCompletedDates.delete(readingDate);
+      }
     }
 
     const normalizedDates = Array.from(nextCompletedDates);
-    const nextStreak = calculateStreak(normalizedDates, readingDate);
+    const nextStreak = calculateStreak(normalizedDates, readingDate, plan);
 
     if (normalizedDates.length !== completedDates.length ||
         normalizedDates.some((date) => !completedDates.includes(date))) {
@@ -129,8 +169,9 @@ export function ProgressProvider({ children, authenticated = false }) {
   }, [
     assignedReadingIds,
     completedDates,
-    completedReadings,
+    validCompletedReadings,
     progressLoaded,
+    plan,
     readingDate,
     streak,
   ]);
@@ -139,20 +180,24 @@ export function ProgressProvider({ children, authenticated = false }) {
     if (!progressLoaded) return;
 
     const nextCompletedDates = new Set(completedDates);
-    if (allAssignedReadingsComplete) {
-      nextCompletedDates.add(readingDate);
-    } else {
-      nextCompletedDates.delete(readingDate);
+    if (assignedReadingIds.length > 0) {
+      if (allAssignedReadingsComplete) {
+        nextCompletedDates.add(readingDate);
+      } else {
+        nextCompletedDates.delete(readingDate);
+      }
     }
     const normalizedDates = Array.from(nextCompletedDates);
-    const nextStreak = calculateStreak(normalizedDates, readingDate);
+    const nextStreak = calculateStreak(normalizedDates, readingDate, plan);
     const currentProgress = getSavedProgress();
     const nextProgress = {
       ...currentProgress,
-      completedReadings,
+      completedReadings: validCompletedReadings,
       completedDates: normalizedDates,
       streak: nextStreak,
       readingDate,
+      plan,
+      planStartDate,
     };
 
     localStorage.setItem(progressStorageKey, JSON.stringify(nextProgress));
@@ -168,15 +213,22 @@ export function ProgressProvider({ children, authenticated = false }) {
     }
   }, [
     allAssignedReadingsComplete,
+    assignedReadingIds,
     authenticated,
     completedDates,
-    completedReadings,
+    validCompletedReadings,
+    plan,
+    planStartDate,
     progressLoaded,
     readingDate,
   ]);
 
   return (
-    <ProgressContext.Provider value={{ completedReadings, setCompletedReadings, streak }}>
+    <ProgressContext.Provider value={{
+      completedReadings: validCompletedReadings,
+      setCompletedReadings,
+      streak,
+    }}>
       {children}
     </ProgressContext.Provider>
   );

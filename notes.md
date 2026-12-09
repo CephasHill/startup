@@ -53,6 +53,8 @@ Vite normally serves the frontend on port `5173`. During development, Vite proxi
 - React Context shares authenticated user settings and reading progress between components.
 - Hooks such as `useState`, `useEffect`, and `useContext` manage component state and side effects. `useEffect` also manages API calls, WebSocket connections, and reconnect behavior.
 - Reading assignments are derived from dates rather than hard-coded for every day.
+- The 5x5 plan assigns one New Testament chapter per weekday. The 90-Day Sprint uses a saved start date and reads the 260 chapters in order: three chapters on eight days, then two on every ninth day.
+- A sprint date is a local calendar date. Day 1 is the selected start date; after Day 90, no further chapters are assigned until the user chooses a new start date.
 - Browser local storage can act as a fallback or cache, but authenticated application data should ultimately be stored in MongoDB.
 - React should receive only the data it needs from the backend and update its UI from the returned response.
 

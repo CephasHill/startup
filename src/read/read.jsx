@@ -12,26 +12,42 @@ import { useProgress } from '../context/ProgressContext';
 export function Read({ userEmail }) {
   const { book, chapter } = useParams();
   const navigate = useNavigate();
-  const assignedReadings = getAssignedReadings();
+  const { bibleVersion, setBibleVersion, plan, planStartDate } = useSettings();
+  const assignedReadings = getAssignedReadings(
+    new Date(),
+    plan,
+    planStartDate
+  );
   const currentReading = assignedReadings.find(
     (reading) => reading.book === book && reading.chapter === Number(chapter)
-  ) || assignedReadings[0];
-  const currentIndex = assignedReadings.findIndex((reading) => reading.id === currentReading.id);
+  ) || assignedReadings[0] || null;
+  const currentIndex = currentReading
+    ? assignedReadings.findIndex((reading) => reading.id === currentReading.id)
+    : -1;
   const previousReading = assignedReadings[currentIndex - 1];
   const nextReading = assignedReadings[currentIndex + 1];
+  const currentBook = currentReading ? currentReading.book : null;
+  const currentChapter = currentReading ? currentReading.chapter : null;
   const [chapters, setChapters] = useState([]);
-  const { bibleVersion, setBibleVersion } = useSettings();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const { completedReadings, setCompletedReadings } = useProgress();
 
   useEffect(() => {
-    if (!book || Number(chapter) !== currentReading.chapter || book !== currentReading.book) {
-      navigate(`/read/${currentReading.book}/${currentReading.chapter}`, { replace: true });
+    if (!currentBook) return;
+    if (!book || Number(chapter) !== currentChapter || book !== currentBook) {
+      navigate(`/read/${currentBook}/${currentChapter}`, { replace: true });
     }
-  }, [book, chapter, currentReading, navigate]);
+  }, [book, chapter, currentBook, currentChapter, navigate]);
 
   useEffect(() => {
+    if (!currentBook) {
+      setChapters([]);
+      setError('');
+      setLoading(false);
+      return undefined;
+    }
+
     const controller = new AbortController();
 
     async function loadChapter() {
@@ -39,7 +55,7 @@ export function Read({ userEmail }) {
       setError('');
 
       try {
-        const data = await loadGospel(currentReading.book, bibleVersion, controller.signal);
+        const data = await loadGospel(currentBook, bibleVersion, controller.signal);
         setChapters(data);
       } catch (loadError) {
         if (loadError.name !== 'AbortError') {
@@ -57,10 +73,12 @@ export function Read({ userEmail }) {
     return () => {
       controller.abort();
     };
-  }, [bibleVersion, currentReading.book]);
+  }, [bibleVersion, currentBook]);
 
-  const chapterData = chapters.find((item) => item.chapter === currentReading.chapter);
-  const isCompleted = completedReadings.includes(currentReading.id);
+  const chapterData = currentReading
+    ? chapters.find((item) => item.chapter === currentReading.chapter)
+    : null;
+  const isCompleted = currentReading && completedReadings.includes(currentReading.id);
 
   const toggleCompleted = () => {
     setCompletedReadings((current) =>
@@ -80,6 +98,17 @@ export function Read({ userEmail }) {
 
   if (error) {
     return <main className="container page-shell"><p className="alert alert-danger">{error}</p></main>;
+  }
+
+  if (!currentReading) {
+    return (
+      <main className="container page-shell">
+        <p className="alert alert-info">
+          No chapters are assigned today. Check your reading plan and start date on Home.
+        </p>
+        <Link className="btn btn-outline-primary" to="/">Return to Home</Link>
+      </main>
+    );
   }
 
   if (!chapterData) {
