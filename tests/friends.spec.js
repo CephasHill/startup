@@ -146,6 +146,14 @@ test('reader can open a friend conversation and send a message', async ({ page }
   await page.getByLabel('Message').fill(messageText);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByText(messageText)).toBeVisible();
+  await page.evaluate(() => {
+    window.__ntConnectSocket.emitMessage({
+      type: 'read-receipt',
+      readerEmail: 'friend@example.test',
+      readAt: new Date().toISOString(),
+    });
+  });
+  await expect(page.getByRole('main').getByText('Read', { exact: true })).toBeVisible();
 
   const liveMessageText = 'The passage stood out to me too.';
   await page.evaluate((text) => {

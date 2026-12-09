@@ -116,14 +116,18 @@ jest.mock('./database', () => ({
       });
     return Array.from(counts, ([friendEmail, count]) => ({ friendEmail, count }));
   }),
-  markMessagesRead: jest.fn(async (recipientEmail, senderEmail) => {
+  markMessagesRead: jest.fn(async (recipientEmail, senderEmail, readAt) => {
+    let modifiedCount = 0;
     mockMessages.forEach((message) => {
       if (message.recipientEmail === recipientEmail &&
           message.senderEmail === senderEmail &&
-          !message.readAt) {
-        message.readAt = new Date();
+          !message.readAt &&
+          message.sentAt <= readAt) {
+        message.readAt = readAt;
+        modifiedCount += 1;
       }
     });
+    return { modifiedCount };
   }),
   addMessage: jest.fn(async (senderEmail, recipientEmail, content) => {
     const message = {
@@ -402,10 +406,29 @@ test('friends can exchange persistent messages, but non-friends cannot', async (
     { friendEmail: firstUser.email, count: 1 },
   ]);
 
-  const markRead = await request(app)
-    .put(`/api/friends/${encodeURIComponent(firstUser.email)}/read`)
-    .set('Cookie', secondCookie);
-  expect(markRead.status).toBe(204);
+  const sendReadReceipt = jest.spyOn(realtime, 'sendToUser').mockImplementation(() => {});
+  try {
+    const markRead = await request(app)
+      .put(`/api/friends/${encodeURIComponent(firstUser.email)}/read`)
+      .set('Cookie', secondCookie);
+    expect(markRead.status).toBe(204);
+    expect(sendReadReceipt).toHaveBeenCalledWith(
+      firstUser.email,
+      expect.objectContaining({
+        type: 'read-receipt',
+        readerEmail: secondUser.email,
+        readAt: expect.any(Date),
+      })
+    );
+
+    const repeatedRead = await request(app)
+      .put(`/api/friends/${encodeURIComponent(firstUser.email)}/read`)
+      .set('Cookie', secondCookie);
+    expect(repeatedRead.status).toBe(204);
+    expect(sendReadReceipt).toHaveBeenCalledTimes(1);
+  } finally {
+    sendReadReceipt.mockRestore();
+  }
 
   const unreadAfterRead = await request(app)
     .get('/api/friends/unread')
@@ -420,6 +443,7 @@ test('friends can exchange persistent messages, but non-friends cannot', async (
     senderEmail: firstUser.email,
     recipientEmail: secondUser.email,
     text: 'Let us study John 1 together.',
+    readAt: expect.any(String),
   });
 
   const verse = {

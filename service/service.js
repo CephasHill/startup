@@ -188,7 +188,15 @@ apiRouter.put('/friends/:email/read', verifyAuth, async (req, res) => {
     res.status(403).send({ msg: 'Messages are only available between friends' });
     return;
   }
-  await DB.markMessagesRead(req.user.email, friendEmail);
+  const readAt = new Date();
+  const result = await DB.markMessagesRead(req.user.email, friendEmail, readAt);
+  if (result.modifiedCount > 0) {
+    realtime.sendToUser(friendEmail, {
+      type: 'read-receipt',
+      readerEmail: req.user.email,
+      readAt,
+    });
+  }
   res.status(204).end();
 });
 

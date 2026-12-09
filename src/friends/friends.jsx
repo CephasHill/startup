@@ -3,7 +3,12 @@ import React, { useEffect, useRef, useState } from 'react';
 function mergeMessages(currentMessages, loadedMessages) {
   const messagesById = new Map();
   [...loadedMessages, ...currentMessages].forEach((message) => {
-    messagesById.set(message.id, message);
+    const previousMessage = messagesById.get(message.id);
+    const mergedMessage = { ...previousMessage, ...message };
+    if (previousMessage && !message.readAt && previousMessage.readAt) {
+      mergedMessage.readAt = previousMessage.readAt;
+    }
+    messagesById.set(message.id, mergedMessage);
   });
   return Array.from(messagesById.values())
     .sort((first, second) => new Date(first.sentAt) - new Date(second.sentAt));
@@ -212,6 +217,20 @@ export function Friends({ userEmail }) {
         }
 
         if (!payload || payload.type !== 'message' || !payload.message) {
+          if (payload && payload.type === 'read-receipt' &&
+              payload.readerEmail === selectedFriendEmailRef.current &&
+              typeof payload.readAt === 'string' &&
+              Number.isFinite(Date.parse(payload.readAt))) {
+            const readAt = new Date(payload.readAt);
+            setMessages((currentMessages) => currentMessages.map((message) => (
+              message.senderEmail === userEmail &&
+              message.recipientEmail === payload.readerEmail &&
+              new Date(message.sentAt) <= readAt
+                ? { ...message, readAt: payload.readAt }
+                : message
+            )));
+            return;
+          }
           if (payload && payload.type === 'reading-completed' && payload.activity) {
             const { id, email, readingDate, completedAt } = payload.activity;
             if (typeof id === 'string' && typeof email === 'string' &&
@@ -546,6 +565,9 @@ export function Friends({ userEmail }) {
                           <small className="text-secondary">
                             {new Date(message.sentAt).toLocaleString()}
                           </small>
+                          {message.senderEmail === userEmail && message.readAt && (
+                            <small className="ms-2 text-secondary">Read</small>
+                          )}
                         </li>
                       ))}
                     </ul>

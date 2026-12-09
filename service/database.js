@@ -177,6 +177,7 @@ async function getMessages(firstEmail, secondEmail) {
     text: message.text,
     verse: message.verse,
     sentAt: message.sentAt,
+    readAt: message.readAt,
   }));
 }
 
@@ -199,14 +200,15 @@ async function getUnreadMessageCounts(email) {
   return Array.from(counts, ([friendEmail, count]) => ({ friendEmail, count }));
 }
 
-function markMessagesRead(recipientEmail, senderEmail) {
+function markMessagesRead(recipientEmail, senderEmail, readAt) {
   return messageCollection.updateMany(
     {
       senderEmail,
       recipientEmail,
       readAt: { $exists: false },
+      sentAt: { $lte: readAt },
     },
-    { $set: { readAt: new Date() } }
+    { $set: { readAt } }
   );
 }
 
