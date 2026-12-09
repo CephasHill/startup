@@ -4,7 +4,7 @@
 
 [Live site](https://startup.peterhill.click) · [GitHub repository](https://github.com/CephasHill/startup) · [Development notes](notes.md)
 
-> **Project status:** The React frontend, authentication flow, Express service, Bible API integration, MongoDB persistence, friend connections, direct messages, verse sharing, and live reading updates are implemented. Production WebSocket proxy behavior remains to be verified.
+> **Project status:** The React frontend, authentication flow, Express service, Bible API integration, MongoDB persistence, friend connections, direct messages, verse sharing, and persistent live reading activity are implemented. Production WebSocket proxy behavior remains to be verified.
 
 ## Project overview
 
@@ -17,7 +17,7 @@ This project demonstrates a responsive React single-page application, client-sid
 - **Daily reading workflow:** Date-based chapter assignments, completion tracking, and streak-focused dashboard.
 - **Reading experience:** Full New Testament navigation, chapter routes, verse numbering, footnotes, and translation selection.
 - **Responsive interface:** Bootstrap and custom CSS create a consistent experience across desktop and mobile layouts.
-- **Social direction:** Authenticated friends can exchange persistent direct messages, share selected verses, and see live message and reading-completion updates.
+- **Social direction:** Authenticated friends can exchange persistent direct messages, share selected verses, and view a saved reading-completion feed with live updates.
 - **Maintainable structure:** React components are organized by feature, with shared settings and progress managed through context providers.
 
 ## Run locally
@@ -87,7 +87,7 @@ sequenceDiagram
 - Authentication foundation: A dedicated login experience and course-planned registration and logout flow.
 - Structured Reading Plans: Users can select different timelines to read the New Testament, such as the weekly 5x5 Weekday Plan (260 chapters over 52 weeks) or the 90-Day Sprint.
 - Reading Interface: A clean, responsive library canvas to read chapters, complete with footnote support and multiple translations.
-- Friends and direct messages: Users can send and accept persisted friend requests, exchange text messages, share selected verses, and see friends' reading-completion updates while online.
+- Friends and direct messages: Users can send and accept persisted friend requests, exchange text messages, share selected verses, and view friends' persisted reading-completion activity with live updates.
 - Real-Time Sharing roadmap: Live streak updates and richer shared-study activity are planned extensions of the current reading experience.
 
 ## Technologies and implementation

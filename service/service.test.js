@@ -5,6 +5,7 @@ const { WebSocket } = require('ws');
 
 const mockUsers = new Map();
 const mockMessages = [];
+const mockReadingActivities = [];
 
 jest.mock('./database', () => ({
   getUser: jest.fn(async (email) => mockUsers.get(email) || null),
@@ -26,6 +27,21 @@ jest.mock('./database', () => ({
     const storedUser = mockUsers.get(email);
     if (storedUser) storedUser.progress = progress;
   }),
+  addReadingActivity: jest.fn(async (email, readingDate, completedAt) => {
+    const existing = mockReadingActivities.find((activity) => (
+      activity.email === email && activity.readingDate === readingDate
+    ));
+    if (existing) return null;
+
+    const activity = {
+      id: `activity-${mockReadingActivities.length + 1}`,
+      email,
+      readingDate,
+      completedAt,
+    };
+    mockReadingActivities.push(activity);
+    return activity;
+  }),
   getFriends: jest.fn(async (email) => {
     const ownFriends = mockUsers.get(email).friends || [];
     const acceptedBy = Array.from(mockUsers.values())
@@ -38,6 +54,16 @@ jest.mock('./database', () => ({
   getFriendRequests: jest.fn(async (email) => (
     mockUsers.get(email).friendRequests || []
   )),
+  getFriendActivity: jest.fn(async (email) => {
+    const ownFriends = mockUsers.get(email).friends || [];
+    const acceptedBy = Array.from(mockUsers.values())
+      .filter((user) => (user.friends || []).includes(email))
+      .map((user) => user.email);
+    const friendEmails = new Set([...ownFriends, ...acceptedBy]);
+    return mockReadingActivities
+      .filter((activity) => friendEmails.has(activity.email))
+      .sort((first, second) => second.completedAt - first.completedAt);
+  }),
   addFriendRequest: jest.fn(async (recipientEmail, requesterEmail) => {
     const recipient = mockUsers.get(recipientEmail);
     recipient.friendRequests = recipient.friendRequests || [];
@@ -88,6 +114,7 @@ const { attachWebSocketServer } = realtime;
 beforeEach(() => {
   mockUsers.clear();
   mockMessages.length = 0;
+  mockReadingActivities.length = 0;
 });
 
 function getCredentials() {
@@ -138,9 +165,11 @@ test('authenticates valid credentials and rejects an invalid password', async ()
 test('requires authentication for profile and progress endpoints', async () => {
   const profile = await request(app).get('/api/auth/me');
   const progress = await request(app).get('/api/progress');
+  const activity = await request(app).get('/api/friends/activity');
 
   expect(profile.status).toBe(401);
   expect(progress.status).toBe(401);
+  expect(activity.status).toBe(401);
 });
 
 test('returns the authenticated profile and persists progress', async () => {
@@ -166,9 +195,11 @@ test('returns the authenticated profile and persists progress', async () => {
 test('broadcasts a newly completed reading to friends only once', async () => {
   const reader = await createUser();
   const friend = await createUser();
-  await createUser();
+  const unrelatedUser = await createUser();
   mockUsers.get(friend.email).friends = [reader.email];
   const cookie = reader.response.headers['set-cookie'];
+  const friendCookie = friend.response.headers['set-cookie'];
+  const unrelatedCookie = unrelatedUser.response.headers['set-cookie'];
   const sendToUser = jest.spyOn(realtime, 'sendToUser').mockImplementation(() => {});
   const readingDate = '2026-12-08';
 
@@ -210,6 +241,20 @@ test('broadcasts a newly completed reading to friends only once', async () => {
         streak: 1,
       });
     expect(sendToUser).toHaveBeenCalledTimes(1);
+
+    const friendActivity = await request(app)
+      .get('/api/friends/activity')
+      .set('Cookie', friendCookie);
+    expect(friendActivity.body).toHaveLength(1);
+    expect(friendActivity.body[0]).toMatchObject({
+      email: reader.email,
+      readingDate,
+    });
+
+    const unrelatedActivity = await request(app)
+      .get('/api/friends/activity')
+      .set('Cookie', unrelatedCookie);
+    expect(unrelatedActivity.body).toEqual([]);
   } finally {
     sendToUser.mockRestore();
   }

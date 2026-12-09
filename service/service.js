@@ -97,15 +97,16 @@ apiRouter.put('/progress', verifyAuth, async (req, res) => {
 
   await DB.updateProgress(req.user.email, progress);
   if (newlyCompleted) {
-    const activity = {
-      id: `${req.user.email}:${readingDate}`,
-      email: req.user.email,
+    const activity = await DB.addReadingActivity(
+      req.user.email,
       readingDate,
-      completedAt: new Date().toISOString(),
-    };
-    friends.forEach((friendEmail) => {
-      realtime.sendToUser(friendEmail, { type: 'reading-completed', activity });
-    });
+      new Date()
+    );
+    if (activity) {
+      friends.forEach((friendEmail) => {
+        realtime.sendToUser(friendEmail, { type: 'reading-completed', activity });
+      });
+    }
   }
   res.send(progress);
 });
@@ -117,6 +118,10 @@ apiRouter.get('/friends', verifyAuth, async (req, res) => {
 
 apiRouter.get('/friends/requests', verifyAuth, async (req, res) => {
   res.send(await DB.getFriendRequests(req.user.email));
+});
+
+apiRouter.get('/friends/activity', verifyAuth, async (req, res) => {
+  res.send(await DB.getFriendActivity(req.user.email));
 });
 
 apiRouter.post('/friends/requests', verifyAuth, async (req, res) => {

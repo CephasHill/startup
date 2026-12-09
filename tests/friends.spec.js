@@ -59,6 +59,16 @@ test('reader can open a friend conversation and send a message', async ({ page }
     contentType: 'application/json',
     body: '[]',
   }));
+  await page.route('**/api/friends/activity', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify([{
+      id: 'saved-activity-1',
+      email: friendEmail,
+      readingDate: '2026-12-07',
+      completedAt: new Date().toISOString(),
+    }]),
+  }));
   await page.route('**/api/friends/*/messages', async (route) => {
     if (route.request().method() === 'GET') {
       await route.fulfill({
@@ -84,6 +94,9 @@ test('reader can open a friend conversation and send a message', async ({ page }
 
   await page.goto('/friends');
   await expect(page.getByText('Live messages connected.')).toBeVisible();
+  await expect(page.getByText(
+    `${friendEmail} completed the reading for 2026-12-07.`
+  )).toBeVisible();
   await page.getByRole('button', { name: 'Message' }).click();
   await expect(page.getByRole('heading', {
     name: `Conversation with ${friendEmail}`,

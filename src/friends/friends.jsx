@@ -9,6 +9,16 @@ function mergeMessages(currentMessages, loadedMessages) {
     .sort((first, second) => new Date(first.sentAt) - new Date(second.sentAt));
 }
 
+function mergeActivities(currentActivities, loadedActivities) {
+  const activitiesById = new Map();
+  [...loadedActivities, ...currentActivities].forEach((activity) => {
+    activitiesById.set(activity.id, activity);
+  });
+  return Array.from(activitiesById.values())
+    .sort((first, second) => new Date(second.completedAt) - new Date(first.completedAt))
+    .slice(0, 5);
+}
+
 export function Friends({ userEmail }) {
   const [friends, setFriends] = useState([]);
   const [requests, setRequests] = useState([]);
@@ -28,6 +38,7 @@ export function Friends({ userEmail }) {
     setSelectedFriendEmail('');
     setMessages([]);
     setMessageText('');
+    setActivities([]);
     if (!userEmail) {
       setFriends([]);
       setRequests([]);
@@ -38,17 +49,25 @@ export function Friends({ userEmail }) {
     Promise.all([
       fetch('/api/friends'),
       fetch('/api/friends/requests'),
+      fetch('/api/friends/activity'),
     ])
-      .then(async ([friendsResponse, requestsResponse]) => {
-        if (!friendsResponse.ok || !requestsResponse.ok) {
-          throw new Error('Unable to load your friends');
+      .then(async ([friendsResponse, requestsResponse, activityResponse]) => {
+        if (!friendsResponse.ok || !requestsResponse.ok || !activityResponse.ok) {
+          throw new Error('Unable to load your Friends page data');
         }
-        return Promise.all([friendsResponse.json(), requestsResponse.json()]);
+        return Promise.all([
+          friendsResponse.json(),
+          requestsResponse.json(),
+          activityResponse.json(),
+        ]);
       })
-      .then(([loadedFriends, loadedRequests]) => {
+      .then(([loadedFriends, loadedRequests, loadedActivities]) => {
         if (cancelled) return;
         setFriends(loadedFriends);
         setRequests(loadedRequests);
+        setActivities((currentActivities) => (
+          mergeActivities(currentActivities, loadedActivities)
+        ));
         setError('');
       })
       .catch((loadError) => {
@@ -83,6 +102,26 @@ export function Friends({ userEmail }) {
         const reconnecting = retryCount > 0;
         retryCount = 0;
         setLiveStatus('connected');
+        if (reconnecting) {
+          fetch('/api/friends/activity')
+            .then(async (response) => {
+              const result = await response.json();
+              if (!response.ok) {
+                throw new Error(result.msg || 'Unable to refresh reading activity');
+              }
+              return result;
+            })
+            .then((loadedActivities) => {
+              if (!stopped) {
+                setActivities((currentActivities) => (
+                  mergeActivities(currentActivities, loadedActivities)
+                ));
+              }
+            })
+            .catch((activityError) => {
+              if (!stopped) setError(activityError.message);
+            });
+        }
         const friendEmail = selectedFriendEmailRef.current;
         if (reconnecting && friendEmail) {
           fetch(`/api/friends/${encodeURIComponent(friendEmail)}/messages`)
@@ -120,8 +159,7 @@ export function Friends({ userEmail }) {
             if (typeof id === 'string' && typeof email === 'string' &&
                 typeof readingDate === 'string' && typeof completedAt === 'string') {
               setActivities((currentActivities) => (
-                [payload.activity, ...currentActivities.filter((activity) => activity.id !== id)]
-                  .slice(0, 5)
+                mergeActivities(currentActivities, [payload.activity])
               ));
               return;
             }
@@ -365,9 +403,9 @@ export function Friends({ userEmail }) {
             </section>
 
             <section className="mt-4" aria-labelledby="activity-heading">
-              <h3 id="activity-heading" className="section-title">Live reading activity</h3>
+              <h3 id="activity-heading" className="section-title">Friend reading activity</h3>
               {activities.length === 0 ? (
-                <p>No new reading updates yet. Friend activity appears here while you are online.</p>
+                <p>Completed readings from your friends will appear here.</p>
               ) : (
                 <ul className="list-group" aria-live="polite">
                   {activities.map((activity) => (

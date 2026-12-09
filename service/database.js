@@ -10,12 +10,18 @@ const client = new MongoClient(url);
 const db = client.db('ntconnect');
 const userCollection = db.collection('user');
 const messageCollection = db.collection('message');
+const readingActivityCollection = db.collection('readingActivity');
 
 async function testConnection() {
   await db.command({ ping: 1 });
   await userCollection.createIndex({ email: 1 }, { unique: true });
   await messageCollection.createIndex({ senderEmail: 1, recipientEmail: 1, sentAt: -1 });
   await messageCollection.createIndex({ recipientEmail: 1, senderEmail: 1, sentAt: -1 });
+  await readingActivityCollection.createIndex(
+    { readerEmail: 1, readingDate: 1 },
+    { unique: true }
+  );
+  await readingActivityCollection.createIndex({ readerEmail: 1, completedAt: -1 });
   console.log(`Connected to MongoDB at ${hostname}`);
 }
 
@@ -67,6 +73,41 @@ async function getFriends(email) {
     ...ownFriends,
     ...acceptedBy.map((friend) => friend.email),
   ])).filter((friendEmail) => friendEmail !== email).sort();
+}
+
+async function getFriendActivity(email) {
+  const friends = await getFriends(email);
+  if (friends.length === 0) return [];
+
+  const activities = await readingActivityCollection.find({
+    readerEmail: { $in: friends },
+  })
+    .sort({ completedAt: -1 })
+    .limit(25)
+    .toArray();
+
+  return activities.map((activity) => ({
+    id: activity._id.toString(),
+    email: activity.readerEmail,
+    readingDate: activity.readingDate,
+    completedAt: activity.completedAt,
+  }));
+}
+
+async function addReadingActivity(readerEmail, readingDate, completedAt) {
+  const result = await readingActivityCollection.updateOne(
+    { readerEmail, readingDate },
+    { $setOnInsert: { readerEmail, readingDate, completedAt } },
+    { upsert: true }
+  );
+  if (result.upsertedCount === 0) return null;
+
+  return {
+    id: result.upsertedId.toString(),
+    email: readerEmail,
+    readingDate,
+    completedAt,
+  };
 }
 
 async function getFriendRequests(email) {
@@ -154,6 +195,8 @@ module.exports = {
   updateUserRemoveAuth,
   updateProgress,
   getFriends,
+  getFriendActivity,
+  addReadingActivity,
   getFriendRequests,
   addFriendRequest,
   acceptFriendRequest,
