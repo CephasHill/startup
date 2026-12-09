@@ -31,12 +31,14 @@ export function ChapterReader({
   const [selectedVerse, setSelectedVerse] = useState(null);
   const [friends, setFriends] = useState([]);
   const [selectedFriendEmail, setSelectedFriendEmail] = useState('');
+  const [shareNote, setShareNote] = useState('');
   const [friendsLoading, setFriendsLoading] = useState(false);
   const [shareError, setShareError] = useState('');
   const sharePanelRef = useRef(null);
 
   useEffect(() => {
     setSelectedVerse(null);
+    setShareNote('');
     setShareError('');
   }, [bibleVersion, chapter.book, chapter.chapter]);
 
@@ -49,10 +51,14 @@ export function ChapterReader({
       if (sharePanelRef.current && sharePanelRef.current.contains(target)) return;
       if (target.closest('.chapter-verse')) return;
       setSelectedVerse(null);
+      setShareNote('');
     }
 
     function dismissOnEscape(event) {
-      if (event.key === 'Escape') setSelectedVerse(null);
+      if (event.key === 'Escape') {
+        setSelectedVerse(null);
+        setShareNote('');
+      }
     }
 
     document.addEventListener('pointerdown', dismissOnOutsideClick);
@@ -103,6 +109,7 @@ export function ChapterReader({
       reference: `${chapter.book} ${chapter.chapter}:${verse.number}`,
       text: getVerseText(verse),
     });
+    setShareNote('');
     setShareError('');
   }
 
@@ -122,6 +129,7 @@ export function ChapterReader({
             verse: {
               ...selectedVerse,
               translation: versionLabel ? versionLabel.label : bibleVersion,
+              note: shareNote.trim(),
             },
           }),
         }
@@ -129,7 +137,7 @@ export function ChapterReader({
       const result = await response.json();
       if (!response.ok) throw new Error(result.msg || 'Unable to share verse');
       setSelectedVerse(null);
-      setShareNotice('');
+      setShareNote('');
     } catch (error) {
       setShareError(error.message);
     }
@@ -201,6 +209,17 @@ export function ChapterReader({
                     </p>
                   ) : (
                     <form onSubmit={shareVerse}>
+                      <label className="form-label" htmlFor="share-verse-note">
+                        Add a note (optional)
+                      </label>
+                      <textarea
+                        className="form-control mb-3"
+                        id="share-verse-note"
+                        maxLength={1000}
+                        rows={3}
+                        value={shareNote}
+                        onChange={(event) => setShareNote(event.target.value)}
+                      />
                       <label className="form-label" htmlFor="share-verse-friend">
                         Share with friend
                       </label>

@@ -75,7 +75,19 @@ test('reader can open a friend conversation and send a message', async ({ page }
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: '[]',
+        body: JSON.stringify([{
+          id: 'verse-note-1',
+          senderEmail: friendEmail,
+          recipientEmail: userEmail,
+          kind: 'verse',
+          verse: {
+            reference: 'John 1:1',
+            text: 'In the beginning was the Word.',
+            translation: 'BSB',
+            note: 'This reminds me of the opening of Genesis.',
+          },
+          sentAt: new Date().toISOString(),
+        }]),
       });
       return;
     }
@@ -103,6 +115,9 @@ test('reader can open a friend conversation and send a message', async ({ page }
   await expect(page.getByRole('heading', {
     name: `Conversation with ${friendEmail}`,
   })).toBeVisible();
+  await expect(page.getByText(
+    'This reminds me of the opening of Genesis.'
+  )).toBeVisible();
   await page.getByLabel('Message').fill(messageText);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByText(messageText)).toBeVisible();
@@ -181,6 +196,8 @@ test('reader can share a selected verse from the library', async ({ page }) => {
 
   await verse.click();
   await expect(sharePanel).toBeVisible();
+  const note = 'I like how this introduces the main idea.';
+  await page.getByLabel('Add a note (optional)').fill(note);
   await page.getByLabel('Share with friend').selectOption(friendEmail);
   await page.getByRole('button', { name: 'Share verse' }).click();
 
@@ -190,6 +207,7 @@ test('reader can share a selected verse from the library', async ({ page }) => {
     verse: {
       reference: 'John 1:1',
       translation: 'BSB',
+      note,
     },
   });
 });

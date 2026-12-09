@@ -448,6 +448,9 @@ export function Friends({ userEmail }) {
                               <cite className="text-secondary">
                                 {message.verse.reference} ({message.verse.translation})
                               </cite>
+                              {message.verse.note && (
+                                <p className="mt-2 mb-0">{message.verse.note}</p>
+                              )}
                             </blockquote>
                           ) : (
                             <p className="mb-1">{message.text}</p>

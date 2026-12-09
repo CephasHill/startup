@@ -373,6 +373,7 @@ test('friends can exchange persistent messages, but non-friends cannot', async (
     reference: 'John 1:1',
     text: 'In the beginning was the Word.',
     translation: 'BSB',
+    note: 'This verse stands out to me.',
   };
   const sharedVerse = await request(app)
     .post(`/api/friends/${encodeURIComponent(secondUser.email)}/messages`)
@@ -397,6 +398,21 @@ test('friends can exchange persistent messages, but non-friends cannot', async (
     .set('Cookie', firstCookie)
     .send({ kind: 'verse', verse: { reference: 'John 1:1' } });
   expect(invalidVerse.status).toBe(400);
+
+  const oversizedNote = await request(app)
+    .post(`/api/friends/${encodeURIComponent(secondUser.email)}/messages`)
+    .set('Cookie', firstCookie)
+    .send({
+      kind: 'verse',
+      verse: { ...verse, note: 'a'.repeat(1001) },
+    });
+  expect(oversizedNote.status).toBe(400);
+
+  const invalidNote = await request(app)
+    .post(`/api/friends/${encodeURIComponent(secondUser.email)}/messages`)
+    .set('Cookie', firstCookie)
+    .send({ kind: 'verse', verse: { ...verse, note: 42 } });
+  expect(invalidNote.status).toBe(400);
 });
 
 test('authenticated friends receive new messages over WebSocket', async () => {

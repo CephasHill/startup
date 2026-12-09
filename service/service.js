@@ -193,14 +193,25 @@ apiRouter.post('/friends/:email/messages', verifyAuth, async (req, res) => {
     const translation = typeof verse.translation === 'string'
       ? verse.translation.trim()
       : '';
+    if (verse.note !== undefined && typeof verse.note !== 'string') {
+      res.status(400).send({ msg: 'A verse note must be text' });
+      return;
+    }
+    const note = typeof verse.note === 'string' ? verse.note.trim() : '';
     if (!reference || !verseText || !translation) {
       res.status(400).send({ msg: 'A verse reference, text, and translation are required' });
       return;
     }
+    if (note.length > 1000) {
+      res.status(400).send({ msg: 'A verse note cannot exceed 1000 characters' });
+      return;
+    }
 
+    const sharedVerse = { reference, text: verseText, translation };
+    if (note) sharedVerse.note = note;
     const message = await DB.addMessage(req.user.email, friendEmail, {
       kind: 'verse',
-      verse: { reference, text: verseText, translation },
+      verse: sharedVerse,
     });
     realtime.sendToUser(friendEmail, { type: 'message', message });
     res.status(201).send(message);
