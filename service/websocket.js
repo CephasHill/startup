@@ -85,8 +85,49 @@ function attachWebSocketServer(server) {
   webSocketServer.on('connection', (connection) => {
     const email = connection.userEmail;
     const userConnections = connectionsByEmail.get(email) || new Set();
+    const lastTypingSentAtByRecipient = new Map();
     userConnections.add(connection);
     connectionsByEmail.set(email, userConnections);
+
+    connection.on('message', (data, isBinary) => {
+      if (isBinary) return;
+
+      let event;
+      try {
+        event = JSON.parse(data.toString());
+      } catch (error) {
+        console.error(`Invalid WebSocket event from ${email}`, error);
+        return;
+      }
+
+      if (!event || event.type !== 'typing' ||
+          typeof event.recipientEmail !== 'string' ||
+          !event.recipientEmail.trim() ||
+          typeof event.isTyping !== 'boolean') {
+        return;
+      }
+
+      if (event.isTyping) {
+        const now = Date.now();
+        const lastSentAt = lastTypingSentAtByRecipient.get(event.recipientEmail) || 0;
+        if (now - lastSentAt < 750) return;
+        lastTypingSentAtByRecipient.set(event.recipientEmail, now);
+      }
+
+      DB.areFriends(email, event.recipientEmail)
+        .then((friends) => {
+          if (!friends) return;
+          sendToUser(event.recipientEmail, {
+            type: 'typing',
+            senderEmail: email,
+            recipientEmail: event.recipientEmail,
+            isTyping: event.isTyping,
+          });
+        })
+        .catch((error) => {
+          console.error(`Unable to authorize typing update from ${email}`, error);
+        });
+    });
 
     connection.on('close', () => removeConnection(email, connection));
     connection.on('error', (error) => {

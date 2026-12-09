@@ -12,10 +12,12 @@ async function mockWebSocket(page) {
         const socket = new EventTarget();
         socket.url = args[0];
         socket.readyState = NativeWebSocket.CONNECTING;
+        window.__ntSentMessages = [];
         const openTimer = setTimeout(() => {
           socket.readyState = NativeWebSocket.OPEN;
           socket.dispatchEvent(new Event('open'));
         }, 0);
+        socket.send = (data) => window.__ntSentMessages.push(JSON.parse(data));
         socket.close = () => {
           clearTimeout(openTimer);
           socket.readyState = NativeWebSocket.CLOSED;
@@ -135,6 +137,15 @@ test('reader can open a friend conversation and send a message', async ({ page }
     });
   });
   await expect(page.getByText('3 unread')).toBeVisible();
+  await page.evaluate(() => {
+    window.__ntConnectSocket.emitMessage({
+      type: 'typing',
+      senderEmail: 'friend@example.test',
+      recipientEmail: 'reader@example.test',
+      isTyping: true,
+    });
+  });
+  await expect(page.getByText('An unexpected live update was received.')).toHaveCount(0);
   await page.getByRole('button', { name: 'Message' }).click();
   await expect(page.getByRole('heading', {
     name: `Conversation with ${friendEmail}`,
@@ -144,7 +155,36 @@ test('reader can open a friend conversation and send a message', async ({ page }
     'This reminds me of the opening of Genesis.'
   )).toBeVisible();
   await page.getByLabel('Message').fill(messageText);
+  const outgoingTypingUpdates = await page.evaluate(() => window.__ntSentMessages);
+  expect(outgoingTypingUpdates).toContainEqual({
+    type: 'typing',
+    recipientEmail: friendEmail,
+    isTyping: true,
+  });
+  await page.evaluate(() => {
+    window.__ntConnectSocket.emitMessage({
+      type: 'typing',
+      senderEmail: 'friend@example.test',
+      recipientEmail: 'reader@example.test',
+      isTyping: true,
+    });
+  });
+  await expect(page.getByText(`${friendEmail} is typing...`, { exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    window.__ntConnectSocket.emitMessage({
+      type: 'typing',
+      senderEmail: 'friend@example.test',
+      recipientEmail: 'reader@example.test',
+      isTyping: false,
+    });
+  });
+  await expect(page.getByText(`${friendEmail} is typing...`, { exact: true })).toBeHidden();
   await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.__ntSentMessages)).toContainEqual({
+    type: 'typing',
+    recipientEmail: friendEmail,
+    isTyping: false,
+  });
   await expect(page.getByText(messageText)).toBeVisible();
   await page.evaluate(() => {
     window.__ntConnectSocket.emitMessage({

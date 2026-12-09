@@ -43,12 +43,56 @@ export function Friends({ userEmail }) {
   const [messages, setMessages] = useState([]);
   const [activities, setActivities] = useState([]);
   const [unreadCounts, setUnreadCounts] = useState({});
+  const [friendTyping, setFriendTyping] = useState(false);
   const [messageText, setMessageText] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [liveStatus, setLiveStatus] = useState('connecting');
   const selectedFriendEmailRef = useRef('');
+  const socketRef = useRef(null);
+  const typingTimeoutRef = useRef(null);
+  const friendTypingTimeoutRef = useRef(null);
+  const typingActiveRef = useRef(false);
+  const lastTypingSentAtRef = useRef(0);
+
+  function sendTypingStatus(isTyping) {
+    const socket = socketRef.current;
+    const recipientEmail = selectedFriendEmailRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN || !recipientEmail) return false;
+
+    socket.send(JSON.stringify({
+      type: 'typing',
+      recipientEmail,
+      isTyping,
+    }));
+    return true;
+  }
+
+  function stopTyping() {
+    clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = null;
+    if (typingActiveRef.current) sendTypingStatus(false);
+    typingActiveRef.current = false;
+    lastTypingSentAtRef.current = 0;
+  }
+
+  function handleMessageTextChange(event) {
+    const nextMessageText = event.target.value;
+    setMessageText(nextMessageText);
+    if (!nextMessageText.trim()) {
+      stopTyping();
+      return;
+    }
+
+    const now = Date.now();
+    if (!typingActiveRef.current || now - lastTypingSentAtRef.current >= 1000) {
+      typingActiveRef.current = sendTypingStatus(true);
+      if (typingActiveRef.current) lastTypingSentAtRef.current = now;
+    }
+    clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(stopTyping, 1500);
+  }
 
   useEffect(() => {
     selectedFriendEmailRef.current = '';
@@ -57,6 +101,8 @@ export function Friends({ userEmail }) {
     setMessageText('');
     setActivities([]);
     setUnreadCounts({});
+    setFriendTyping(false);
+    clearTimeout(friendTypingTimeoutRef.current);
     if (!userEmail) {
       setFriends([]);
       setRequests([]);
@@ -120,6 +166,7 @@ export function Friends({ userEmail }) {
       if (stopped) return;
       setLiveStatus(retryCount === 0 ? 'connecting' : 'reconnecting');
       socket = new WebSocket(socketUrl);
+      socketRef.current = socket;
 
       socket.addEventListener('open', () => {
         if (stopped) return;
@@ -217,6 +264,21 @@ export function Friends({ userEmail }) {
         }
 
         if (!payload || payload.type !== 'message' || !payload.message) {
+          if (payload && payload.type === 'typing') {
+            if (payload.senderEmail === selectedFriendEmailRef.current &&
+                payload.recipientEmail === userEmail &&
+                typeof payload.isTyping === 'boolean') {
+              clearTimeout(friendTypingTimeoutRef.current);
+              setFriendTyping(payload.isTyping);
+              if (payload.isTyping) {
+                friendTypingTimeoutRef.current = setTimeout(
+                  () => setFriendTyping(false),
+                  2500
+                );
+              }
+            }
+            return;
+          }
           if (payload && payload.type === 'read-receipt' &&
               payload.readerEmail === selectedFriendEmailRef.current &&
               typeof payload.readAt === 'string' &&
@@ -276,6 +338,15 @@ export function Friends({ userEmail }) {
         if (!stopped) setLiveStatus('reconnecting');
       });
       socket.addEventListener('close', (event) => {
+        if (socketRef.current === socket) {
+          socketRef.current = null;
+          clearTimeout(friendTypingTimeoutRef.current);
+          setFriendTyping(false);
+          typingActiveRef.current = false;
+          lastTypingSentAtRef.current = 0;
+          clearTimeout(typingTimeoutRef.current);
+          typingTimeoutRef.current = null;
+        }
         if (stopped) return;
         if (event.code === 1008) {
           setLiveStatus('disconnected');
@@ -296,11 +367,14 @@ export function Friends({ userEmail }) {
 
     connect();
     return () => {
+      stopTyping();
       stopped = true;
       clearTimeout(retryTimer);
+      clearTimeout(friendTypingTimeoutRef.current);
       if (socket && socket.readyState < WebSocket.CLOSING) {
         socket.close(1000, 'Leaving friends');
       }
+      if (socketRef.current === socket) socketRef.current = null;
     };
   }, [userEmail]);
 
@@ -382,6 +456,9 @@ export function Friends({ userEmail }) {
   }
 
   function openConversation(email) {
+    stopTyping();
+    clearTimeout(friendTypingTimeoutRef.current);
+    setFriendTyping(false);
     selectedFriendEmailRef.current = email;
     setSelectedFriendEmail(email);
     setError('');
@@ -405,6 +482,7 @@ export function Friends({ userEmail }) {
       const result = await response.json();
       if (!response.ok) throw new Error(result.msg || 'Unable to send message');
 
+      stopTyping();
       setMessages((currentMessages) => [...currentMessages, result]);
       setMessageText('');
     } catch (messageError) {
@@ -537,6 +615,11 @@ export function Friends({ userEmail }) {
                 <h3 id="conversation-heading" className="section-title">
                   Conversation with {selectedFriendEmail}
                 </h3>
+                {friendTyping && (
+                  <p className="small text-secondary" role="status">
+                    {selectedFriendEmail} is typing...
+                  </p>
+                )}
                 {messagesLoading ? (
                   <p>Loading messages...</p>
                 ) : (
@@ -579,7 +662,8 @@ export function Friends({ userEmail }) {
                           id="message-text"
                           type="text"
                           value={messageText}
-                          onChange={(event) => setMessageText(event.target.value)}
+                          onChange={handleMessageTextChange}
+                          onBlur={stopTyping}
                           required
                         />
                         <button className="btn btn-primary" type="submit">Send</button>

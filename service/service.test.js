@@ -492,7 +492,7 @@ test('friends can exchange persistent messages, but non-friends cannot', async (
   expect(invalidNote.status).toBe(400);
 });
 
-test('authenticated friends receive new messages over WebSocket', async () => {
+test('authenticated friends receive live messages and typing updates', async () => {
   const sender = await createUser();
   const recipient = await createUser();
   mockUsers.get(recipient.email).friends = [sender.email];
@@ -500,6 +500,7 @@ test('authenticated friends receive new messages over WebSocket', async () => {
   const server = http.createServer(app);
   const webSocketServer = attachWebSocketServer(server);
   let connection;
+  let senderConnection;
 
   try {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -515,6 +516,39 @@ test('authenticated friends receive new messages over WebSocket', async () => {
     await new Promise((resolve, reject) => {
       connection.once('open', resolve);
       connection.once('error', reject);
+    });
+
+    const senderCookie = sender.response.headers['set-cookie'][0].split(';')[0];
+    senderConnection = new WebSocket(url, { headers: { Cookie: senderCookie } });
+    await new Promise((resolve, reject) => {
+      senderConnection.once('open', resolve);
+      senderConnection.once('error', reject);
+    });
+
+    const typingUpdate = new Promise((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error('Timed out waiting for typing update')),
+        3000
+      );
+      connection.once('message', (data) => {
+        clearTimeout(timeout);
+        try {
+          resolve(JSON.parse(data.toString()));
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+    senderConnection.send(JSON.stringify({
+      type: 'typing',
+      recipientEmail: recipient.email,
+      isTyping: true,
+    }));
+    await expect(typingUpdate).resolves.toMatchObject({
+      type: 'typing',
+      senderEmail: sender.email,
+      recipientEmail: recipient.email,
+      isTyping: true,
     });
 
     const liveMessage = new Promise((resolve, reject) => {
@@ -555,14 +589,15 @@ test('authenticated friends receive new messages over WebSocket', async () => {
     expect(logout.status).toBe(204);
     await expect(connectionClosed).resolves.toBe(1008);
   } finally {
-    if (connection) {
+    for (const activeConnection of [connection, senderConnection]) {
+      if (!activeConnection) continue;
       await new Promise((resolve) => {
-        if (connection.readyState === WebSocket.CLOSED) {
+        if (activeConnection.readyState === WebSocket.CLOSED) {
           resolve();
           return;
         }
-        connection.once('close', resolve);
-        connection.close();
+        activeConnection.once('close', resolve);
+        activeConnection.close();
       });
     }
     await new Promise((resolve) => webSocketServer.close(resolve));
