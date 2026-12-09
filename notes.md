@@ -29,6 +29,7 @@ Vite normally serves the frontend on port `5173`. During development, Vite proxi
 - A DNS domain points to the server and HTTPS makes the deployed application accessible over the internet.
 - The deployed React build is served as static content from the Express service.
 - The deployment script builds the React application, copies the backend files to the server, installs dependencies, and restarts the PM2 service.
+- Deploy frontend and backend changes together so the browser and authenticated WebSocket service use matching event formats.
 - Keep private server keys and MongoDB credentials out of source control.
 
 ## HTML
@@ -50,7 +51,7 @@ Vite normally serves the frontend on port `5173`. During development, Vite proxi
 
 - React Router handles navigation between Home, Read, Library, Friends, About, and Login views.
 - React Context shares authenticated user settings and reading progress between components.
-- Hooks such as `useState`, `useEffect`, and `useContext` manage component state and side effects.
+- Hooks such as `useState`, `useEffect`, and `useContext` manage component state and side effects. `useEffect` also manages API calls, WebSocket connections, and reconnect behavior.
 - Reading assignments are derived from dates rather than hard-coded for every day.
 - Browser local storage can act as a fallback or cache, but authenticated application data should ultimately be stored in MongoDB.
 - React should receive only the data it needs from the backend and update its UI from the returned response.
@@ -74,23 +75,38 @@ Vite normally serves the frontend on port `5173`. During development, Vite proxi
 - MongoDB fields can store nested application state while remaining easy to update.
 - The database stores the following account data:
   - Email address
+  - Public username
   - bcrypt password hash
   - Authentication token
+  - Accepted friends and pending friend requests
   - Daily reading progress
   - Completed date keys
   - Calculated streak
+- Direct messages and reading-completion activity are stored in their own MongoDB collections.
 - `findOne`, `insertOne`, `updateOne`, and indexed unique fields provide the operations needed for account management.
 - Authentication lookups can be based on email or token.
+- Friend requests can look up an account by username or case-insensitive email.
 - Reading progress is loaded from MongoDB through `GET /api/progress` and saved through `PUT /api/progress`.
 - The MongoDB-backed streak stores completed date keys and recalculates consecutive weekday completions.
 - Browser local storage remains useful as a cache, but MongoDB is the source of persistent account data.
 - Database credentials belong in a restricted configuration file and must not be committed to GitHub.
+
+## WebSockets and social features
+
+- The Friends page opens an authenticated WebSocket connection. The service associates each live connection with the account email from its authenticated session.
+- The database remains the source of truth: the service saves friend requests, messages, reading progress, and read state before sending live events.
+- Connected users receive new friend requests, accepted requests, friend removals, direct messages, reading-completion activity, typing status, and read receipts without refreshing.
+- Live request and friend events update the Friends page. If the recipient is offline, persisted requests appear the next time they load the page.
+- Friend lists and pending requests are stored on user documents. Removing a friend updates both users but preserves their message history; access to that conversation requires being friends.
+- The messaging interface supports text and shared-verse messages, displays read status and typing indicators, and scrolls to the newest messages when a conversation opens.
+- WebSocket messages are transient notifications, not a replacement for database persistence. Reconnecting clients refresh relevant data from the API.
 
 ## Debugging
 
 - VS Code breakpoints can inspect Express request handlers, database operations, and authentication state.
 - The Node debugger should be used to step through account creation, login, logout, and progress updates.
 - Browser Network tools reveal API requests, response codes, request bodies, and returned JSON.
+- Browser developer tools can inspect WebSocket frames to confirm that the authenticated connection receives the expected event.
 - Browser Application tools can inspect cookies and local storage.
 - A successful API request should include a valid JSON response, while missing backend services often produce proxy connection errors in Vite.
 - The backend and frontend should both run during local development so `/api` requests reach Express.
