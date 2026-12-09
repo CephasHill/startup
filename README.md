@@ -36,6 +36,26 @@ npm run dev:service
 
 Then open the local URL printed by Vite. A production build can be created with `npm run build`.
 
+## Testing
+
+The test setup follows the CS 260 course approach: Playwright exercises the React application in Chromium, and Jest with Supertest exercises the Express endpoints.
+
+Install the frontend and service dependencies, then install Playwright's browser once:
+
+```bash
+npm install
+npm install --prefix service
+npx playwright install chromium
+```
+
+Run both test suites from the repository root:
+
+```bash
+npm test
+```
+
+Or run a suite individually with `npm run test:frontend` or `npm run test:backend`. Playwright starts Vite automatically and mocks the API responses used by its browser tests. Backend tests use an in-memory database mock, so neither test suite needs MongoDB credentials or a running service.
+
 ## Elevator pitch
 
 Building a daily Bible reading habit is hard to do entirely alone. NT Connect takes a structured New Testament reading plan and turns it into a clear, encouraging daily workflow. Users can explore assigned chapters, track their reading progress, choose a translation, and browse the foundation for future friend activity and verse sharing. The project is designed to turn a typically solitary activity into a supportive, community-driven habit as its service and real-time features continue to evolve.

@@ -1,5 +1,8 @@
 *.pem
 node_modules/
 dist/
+playwright-report/
+test-results/
+coverage/
 *.env
 */dbConfig.json
