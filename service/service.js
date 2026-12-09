@@ -79,6 +79,59 @@ apiRouter.put('/progress', verifyAuth, async (req, res) => {
   res.send(progress);
 });
 
+// List accepted friends and manage email-based friend requests.
+apiRouter.get('/friends', verifyAuth, async (req, res) => {
+  res.send(await DB.getFriends(req.user.email));
+});
+
+apiRouter.get('/friends/requests', verifyAuth, async (req, res) => {
+  res.send(await DB.getFriendRequests(req.user.email));
+});
+
+apiRouter.post('/friends/requests', verifyAuth, async (req, res) => {
+  const email = typeof req.body.email === 'string' ? req.body.email.trim() : '';
+  if (!email) {
+    res.status(400).send({ msg: 'A friend email is required' });
+    return;
+  }
+  if (email === req.user.email) {
+    res.status(400).send({ msg: 'You cannot add yourself as a friend' });
+    return;
+  }
+
+  const recipient = await findUser('email', email);
+  if (!recipient) {
+    res.status(404).send({ msg: 'No account exists with that email' });
+    return;
+  }
+  if ((await DB.getFriends(req.user.email)).includes(email)) {
+    res.status(409).send({ msg: 'You are already friends' });
+    return;
+  }
+
+  const result = await DB.addFriendRequest(email, req.user.email);
+  if (result.modifiedCount === 0) {
+    res.status(409).send({ msg: 'A friend request is already pending' });
+    return;
+  }
+  res.status(201).send({ email, status: 'pending' });
+});
+
+apiRouter.post('/friends/requests/:email/accept', verifyAuth, async (req, res) => {
+  const requesterEmail = req.params.email;
+  if (requesterEmail === req.user.email) {
+    res.status(400).send({ msg: 'You cannot accept your own friend request' });
+    return;
+  }
+
+  const accepted = await DB.acceptFriendRequest(req.user.email, requesterEmail);
+  if (!accepted) {
+    res.status(404).send({ msg: 'Friend request not found' });
+    return;
+  }
+  res.send({ email: requesterEmail, status: 'accepted' });
+});
+
 // Proxy a random New Testament verse from the Bible API to the frontend.
 apiRouter.get('/verse/random', async (_req, res) => {
   try {

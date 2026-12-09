@@ -17,7 +17,7 @@ This project demonstrates a responsive React single-page application, client-sid
 - **Daily reading workflow:** Date-based chapter assignments, completion tracking, and streak-focused dashboard.
 - **Reading experience:** Full New Testament navigation, chapter routes, verse numbering, footnotes, and translation selection.
 - **Responsive interface:** Bootstrap and custom CSS create a consistent experience across desktop and mobile layouts.
-- **Social direction:** Friends and activity views provide the foundation for shared progress and verse sharing.
+- **Social direction:** Authenticated users can connect through friend requests; direct messages, verse sharing, and live activity are planned next.
 - **Maintainable structure:** React components are organized by feature, with shared settings and progress managed through context providers.
 
 ## Run locally
@@ -58,7 +58,7 @@ Or run a suite individually with `npm run test:frontend` or `npm run test:backen
 
 ## Elevator pitch
 
-Building a daily Bible reading habit is hard to do entirely alone. NT Connect takes a structured New Testament reading plan and turns it into a clear, encouraging daily workflow. Users can explore assigned chapters, track their reading progress, choose a translation, and browse the foundation for future friend activity and verse sharing. The project is designed to turn a typically solitary activity into a supportive, community-driven habit as its service and real-time features continue to evolve.
+Building a daily Bible reading habit is hard to do entirely alone. NT Connect takes a structured New Testament reading plan and turns it into a clear, encouraging daily workflow. Users can explore assigned chapters, track their reading progress, choose a translation, and connect with other readers through friend requests. The project is designed to turn a typically solitary activity into a supportive, community-driven habit, with direct messages and verse sharing as the next social milestones.
 
 ## Design and user experience
 
@@ -87,7 +87,7 @@ sequenceDiagram
 - Authentication foundation: A dedicated login experience and course-planned registration and logout flow.
 - Structured Reading Plans: Users can select different timelines to read the New Testament, such as the weekly 5x5 Weekday Plan (260 chapters over 52 weeks) or the 90-Day Sprint.
 - Reading Interface: A clean, responsive library canvas to read chapters, complete with footnote support and multiple translations.
-- Friends & Streaks foundation: A friends view and progress-focused dashboard are in place for the planned social experience.
+- Friend connections: Authenticated users can send and accept friend requests; connections are stored with their MongoDB accounts. Direct messages and verse sharing are planned next.
 - Real-Time Sharing roadmap: Verse highlighting and instant sharing are planned extensions of the current reading experience.
 
 ## Technologies and implementation

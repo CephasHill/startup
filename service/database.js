@@ -49,6 +49,49 @@ function updateProgress(email, progress) {
   );
 }
 
+async function getFriends(email) {
+  const user = await userCollection.findOne(
+    { email },
+    { projection: { friends: 1, _id: 0 } }
+  );
+  const ownFriends = user && Array.isArray(user.friends) ? user.friends : [];
+  const acceptedBy = await userCollection.find(
+    { friends: email },
+    { projection: { email: 1, _id: 0 } }
+  ).toArray();
+
+  return Array.from(new Set([
+    ...ownFriends,
+    ...acceptedBy.map((friend) => friend.email),
+  ])).filter((friendEmail) => friendEmail !== email).sort();
+}
+
+async function getFriendRequests(email) {
+  const user = await userCollection.findOne(
+    { email },
+    { projection: { friendRequests: 1, _id: 0 } }
+  );
+  return user && Array.isArray(user.friendRequests) ? user.friendRequests : [];
+}
+
+function addFriendRequest(recipientEmail, requesterEmail) {
+  return userCollection.updateOne(
+    { email: recipientEmail },
+    { $addToSet: { friendRequests: requesterEmail } }
+  );
+}
+
+async function acceptFriendRequest(recipientEmail, requesterEmail) {
+  const result = await userCollection.updateOne(
+    { email: recipientEmail, friendRequests: requesterEmail },
+    {
+      $pull: { friendRequests: requesterEmail },
+      $addToSet: { friends: requesterEmail },
+    }
+  );
+  return result.matchedCount > 0;
+}
+
 module.exports = {
   testConnection,
   getUser,
@@ -57,4 +100,8 @@ module.exports = {
   updateUser,
   updateUserRemoveAuth,
   updateProgress,
+  getFriends,
+  getFriendRequests,
+  addFriendRequest,
+  acceptFriendRequest,
 };

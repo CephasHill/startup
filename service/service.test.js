@@ -23,6 +23,38 @@ jest.mock('./database', () => ({
     const storedUser = mockUsers.get(email);
     if (storedUser) storedUser.progress = progress;
   }),
+  getFriends: jest.fn(async (email) => {
+    const ownFriends = mockUsers.get(email).friends || [];
+    const acceptedBy = Array.from(mockUsers.values())
+      .filter((user) => (user.friends || []).includes(email))
+      .map((user) => user.email);
+    return Array.from(new Set([...ownFriends, ...acceptedBy]))
+      .filter((friendEmail) => friendEmail !== email)
+      .sort();
+  }),
+  getFriendRequests: jest.fn(async (email) => (
+    mockUsers.get(email).friendRequests || []
+  )),
+  addFriendRequest: jest.fn(async (recipientEmail, requesterEmail) => {
+    const recipient = mockUsers.get(recipientEmail);
+    recipient.friendRequests = recipient.friendRequests || [];
+    if (recipient.friendRequests.includes(requesterEmail)) {
+      return { modifiedCount: 0 };
+    }
+    recipient.friendRequests.push(requesterEmail);
+    return { modifiedCount: 1 };
+  }),
+  acceptFriendRequest: jest.fn(async (recipientEmail, requesterEmail) => {
+    const recipient = mockUsers.get(recipientEmail);
+    recipient.friendRequests = recipient.friendRequests || [];
+    if (!recipient.friendRequests.includes(requesterEmail)) return false;
+    recipient.friendRequests = recipient.friendRequests.filter(
+      (email) => email !== requesterEmail
+    );
+    recipient.friends = recipient.friends || [];
+    recipient.friends.push(requesterEmail);
+    return true;
+  }),
 }));
 
 const app = require('./service');
@@ -102,6 +134,71 @@ test('returns the authenticated profile and persists progress', async () => {
   expect(savedProgress.status).toBe(200);
   expect(savedProgress.body).toEqual(progress);
   expect(loadedProgress.body).toEqual(progress);
+});
+
+test('friend requests require authentication and support the request lifecycle', async () => {
+  const unauthenticated = await request(app).get('/api/friends');
+  expect(unauthenticated.status).toBe(401);
+
+  const requester = await createUser();
+  const recipient = await createUser();
+  const requesterCookie = requester.response.headers['set-cookie'];
+  const recipientCookie = recipient.response.headers['set-cookie'];
+
+  const sent = await request(app)
+    .post('/api/friends/requests')
+    .set('Cookie', requesterCookie)
+    .send({ email: recipient.email });
+  expect(sent.status).toBe(201);
+  expect(sent.body).toEqual({ email: recipient.email, status: 'pending' });
+
+  const incoming = await request(app)
+    .get('/api/friends/requests')
+    .set('Cookie', recipientCookie);
+  expect(incoming.body).toEqual([requester.email]);
+
+  const accepted = await request(app)
+    .post(`/api/friends/requests/${encodeURIComponent(requester.email)}/accept`)
+    .set('Cookie', recipientCookie);
+  expect(accepted.status).toBe(200);
+
+  const requesterFriends = await request(app)
+    .get('/api/friends')
+    .set('Cookie', requesterCookie);
+  const recipientFriends = await request(app)
+    .get('/api/friends')
+    .set('Cookie', recipientCookie);
+  expect(requesterFriends.body).toEqual([recipient.email]);
+  expect(recipientFriends.body).toEqual([requester.email]);
+});
+
+test('friend requests reject self-adds, unknown accounts, and duplicates', async () => {
+  const requester = await createUser();
+  const cookie = requester.response.headers['set-cookie'];
+
+  const selfRequest = await request(app)
+    .post('/api/friends/requests')
+    .set('Cookie', cookie)
+    .send({ email: requester.email });
+  expect(selfRequest.status).toBe(400);
+
+  const missingAccount = await request(app)
+    .post('/api/friends/requests')
+    .set('Cookie', cookie)
+    .send({ email: 'missing@example.test' });
+  expect(missingAccount.status).toBe(404);
+
+  const recipient = await createUser();
+  const firstRequest = await request(app)
+    .post('/api/friends/requests')
+    .set('Cookie', cookie)
+    .send({ email: recipient.email });
+  const duplicateRequest = await request(app)
+    .post('/api/friends/requests')
+    .set('Cookie', cookie)
+    .send({ email: recipient.email });
+  expect(firstRequest.status).toBe(201);
+  expect(duplicateRequest.status).toBe(409);
 });
 
 test('logout clears the session and invalidates its cookie', async () => {

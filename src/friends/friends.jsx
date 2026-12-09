@@ -1,84 +1,155 @@
 import React, { useEffect, useState } from 'react';
 
-const mockUpdates = [
-  {
-    id: 'john-shared-verse',
-    friend: 'John son of Zebedee',
-    message: 'completed today\'s reading and shared a verse from John 1.',
-  },
-  {
-    id: 'mary-reading',
-    friend: 'Mary of Magdala',
-    message: 'started today\'s reading.',
-  },
-  {
-    id: 'simon-streak',
-    friend: 'Simon Bar Jonah',
-    message: 'reached an 8 day reading streak.',
-  },
-  {
-    id: 'mary-completed',
-    friend: 'Mary of Magdala',
-    message: 'completed today\'s reading.',
-  },
-];
-
-export function Friends() {
-  const [updates, setUpdates] = useState([mockUpdates[0]]);
+export function Friends({ userEmail }) {
+  const [friends, setFriends] = useState([]);
+  const [requests, setRequests] = useState([]);
+  const [newFriendEmail, setNewFriendEmail] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
-    let nextUpdateIndex = 1;
+    if (!userEmail) {
+      setFriends([]);
+      setRequests([]);
+      return undefined;
+    }
 
-    const intervalId = setInterval(() => {
-      const nextUpdate = {
-        ...mockUpdates[nextUpdateIndex],
-        id: `${mockUpdates[nextUpdateIndex].id}-${Date.now()}`,
-      };
+    let cancelled = false;
+    Promise.all([
+      fetch('/api/friends'),
+      fetch('/api/friends/requests'),
+    ])
+      .then(async ([friendsResponse, requestsResponse]) => {
+        if (!friendsResponse.ok || !requestsResponse.ok) {
+          throw new Error('Unable to load your friends');
+        }
+        return Promise.all([friendsResponse.json(), requestsResponse.json()]);
+      })
+      .then(([loadedFriends, loadedRequests]) => {
+        if (cancelled) return;
+        setFriends(loadedFriends);
+        setRequests(loadedRequests);
+        setError('');
+      })
+      .catch((loadError) => {
+        if (!cancelled) setError(loadError.message);
+      });
 
-      setUpdates((currentUpdates) => [nextUpdate, ...currentUpdates].slice(0, 5));
-      nextUpdateIndex = (nextUpdateIndex + 1) % mockUpdates.length;
-    }, 10000);
+    return () => {
+      cancelled = true;
+    };
+  }, [userEmail]);
 
-    return () => clearInterval(intervalId);
-  }, []);
+  async function sendFriendRequest(event) {
+    event.preventDefault();
+    setError('');
+    setNotice('');
+
+    try {
+      const response = await fetch('/api/friends/requests', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: newFriendEmail }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.msg || 'Unable to send friend request');
+
+      setNewFriendEmail('');
+      setNotice(`Friend request sent to ${result.email}.`);
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
+
+  async function acceptFriendRequest(email) {
+    setError('');
+    setNotice('');
+
+    try {
+      const response = await fetch(
+        `/api/friends/requests/${encodeURIComponent(email)}/accept`,
+        { method: 'POST' }
+      );
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.msg || 'Unable to accept friend request');
+
+      setRequests((currentRequests) => currentRequests.filter((request) => request !== email));
+      setFriends((currentFriends) => [...currentFriends, email].sort());
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
 
   return (
     <main className="container page-shell">
       <div className="card content-panel accent-top p-4 p-md-5">
         <h2>Friends</h2>
+        {!userEmail ? (
+          <p className="mt-3">
+            Log in to connect with friends and study the New Testament together.
+          </p>
+        ) : (
+          <>
+            <p className="mt-3">
+              Connect with readers now; verse sharing and direct messages are coming next.
+            </p>
+            {error && <p className="text-danger" role="alert">{error}</p>}
+            {notice && <p className="text-success" role="status">{notice}</p>}
 
-      <section aria-labelledby="friends-list-heading">
-        <h3 id="friends-list-heading" className="section-title mt-4">Reading Friends</h3>
-        <ul className="list-group mb-4">
-          <li className="list-group-item d-flex justify-content-between">
-            <strong>Simon Bar Jonah</strong>
-            <span>7 day reading streak</span>
-          </li>
-          <li className="list-group-item d-flex justify-content-between">
-            <strong>John son of Zebedee</strong>
-            <span>Completed today's reading</span>
-          </li>
-          <li className="list-group-item d-flex justify-content-between">
-            <strong>Mary of Magdala</strong>
-            <span>3 day reading streak</span>
-          </li>
-        </ul>
-      </section>
+            <form className="mb-4" onSubmit={sendFriendRequest}>
+              <label className="form-label" htmlFor="friend-email">Invite by account email</label>
+              <div className="input-group">
+                <input
+                  className="form-control"
+                  id="friend-email"
+                  type="email"
+                  value={newFriendEmail}
+                  onChange={(event) => setNewFriendEmail(event.target.value)}
+                  required
+                />
+                <button className="btn btn-primary" type="submit">Send request</button>
+              </div>
+            </form>
 
-      <section aria-labelledby="updates-heading">
-        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
-          <h3 id="updates-heading" className="section-title mb-0">Live Updates</h3>
-          <span className="badge text-bg-success">Mock live feed</span>
-        </div>
-        <ul id="live-updates" className="list-group mt-3" aria-live="polite">
-          {updates.map((update, index) => (
-            <li className="list-group-item" key={update.id}>
-              <strong>{update.friend}</strong> {update.message}
-              {index === 0 && <span className="d-block small text-secondary">Just now</span>}
-            </li>
-          ))}
-        </ul>
-      </section>
+            <section aria-labelledby="requests-heading">
+              <h3 id="requests-heading" className="section-title">Friend requests</h3>
+              {requests.length === 0 ? (
+                <p>No pending requests.</p>
+              ) : (
+                <ul className="list-group mb-4">
+                  {requests.map((email) => (
+                    <li
+                      className="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2"
+                      key={email}
+                    >
+                      <span>{email}</span>
+                      <button
+                        className="btn btn-outline-primary btn-sm"
+                        type="button"
+                        onClick={() => acceptFriendRequest(email)}
+                      >
+                        Accept
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section aria-labelledby="friends-list-heading">
+              <h3 id="friends-list-heading" className="section-title">Reading friends</h3>
+              {friends.length === 0 ? (
+                <p>No friends yet. Send a request to another NT Connect reader.</p>
+              ) : (
+                <ul className="list-group">
+                  {friends.map((email) => (
+                    <li className="list-group-item" key={email}>{email}</li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </>
+        )}
       </div>
     </main>
   );

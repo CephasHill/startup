@@ -109,7 +109,7 @@ export default function App() {
         <Route path="/library" element={<Library />} />
         <Route path="/library/:book" element={<Library />} />
         <Route path="/library/:book/:chapter" element={<Library />} />
-        <Route path="/friends" element={<Friends />} />
+        <Route path="/friends" element={<Friends userEmail={userEmail} />} />
         <Route path="/about" element={<About />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
