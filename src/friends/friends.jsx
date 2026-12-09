@@ -1,4 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+
+function mergeMessages(currentMessages, loadedMessages) {
+  const messagesById = new Map();
+  [...loadedMessages, ...currentMessages].forEach((message) => {
+    messagesById.set(message.id, message);
+  });
+  return Array.from(messagesById.values())
+    .sort((first, second) => new Date(first.sentAt) - new Date(second.sentAt));
+}
 
 export function Friends({ userEmail }) {
   const [friends, setFriends] = useState([]);
@@ -10,8 +19,11 @@ export function Friends({ userEmail }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [messagesLoading, setMessagesLoading] = useState(false);
+  const [liveStatus, setLiveStatus] = useState('connecting');
+  const selectedFriendEmailRef = useRef('');
 
   useEffect(() => {
+    selectedFriendEmailRef.current = '';
     setSelectedFriendEmail('');
     setMessages([]);
     setMessageText('');
@@ -44,6 +56,109 @@ export function Friends({ userEmail }) {
 
     return () => {
       cancelled = true;
+    };
+  }, [userEmail]);
+
+  useEffect(() => {
+    if (!userEmail) {
+      setLiveStatus('disconnected');
+      return undefined;
+    }
+
+    let socket;
+    let retryTimer;
+    let retryCount = 0;
+    let stopped = false;
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socketUrl = `${protocol}//${window.location.host}/ws`;
+
+    function connect() {
+      if (stopped) return;
+      setLiveStatus(retryCount === 0 ? 'connecting' : 'reconnecting');
+      socket = new WebSocket(socketUrl);
+
+      socket.addEventListener('open', () => {
+        if (stopped) return;
+        const reconnecting = retryCount > 0;
+        retryCount = 0;
+        setLiveStatus('connected');
+        const friendEmail = selectedFriendEmailRef.current;
+        if (reconnecting && friendEmail) {
+          fetch(`/api/friends/${encodeURIComponent(friendEmail)}/messages`)
+            .then(async (response) => {
+              const result = await response.json();
+              if (!response.ok) throw new Error(result.msg || 'Unable to refresh messages');
+              return result;
+            })
+            .then((loadedMessages) => {
+              if (!stopped) {
+                setMessages((currentMessages) => (
+                  mergeMessages(currentMessages, loadedMessages)
+                ));
+              }
+            })
+            .catch((refreshError) => {
+              if (!stopped) setError(refreshError.message);
+            });
+        }
+      });
+      socket.addEventListener('message', (event) => {
+        if (stopped) return;
+        let payload;
+        try {
+          payload = JSON.parse(event.data);
+        } catch (parseError) {
+          console.error('Unable to parse live message', parseError);
+          setError('A live message could not be read. Reopen the conversation to refresh.');
+          return;
+        }
+
+        if (!payload || payload.type !== 'message' || !payload.message) {
+          console.error('Received an unexpected live message event', payload);
+          setError('An unexpected live update was received.');
+          return;
+        }
+
+        const message = payload.message;
+        if (message.recipientEmail !== userEmail ||
+            message.senderEmail !== selectedFriendEmailRef.current) {
+          return;
+        }
+        setMessages((currentMessages) => (
+          currentMessages.some((currentMessage) => currentMessage.id === message.id)
+            ? currentMessages
+            : [...currentMessages, message]
+        ));
+      });
+      socket.addEventListener('error', () => {
+        if (!stopped) setLiveStatus('reconnecting');
+      });
+      socket.addEventListener('close', (event) => {
+        if (stopped) return;
+        if (event.code === 1008) {
+          setLiveStatus('disconnected');
+          return;
+        }
+        retryCount += 1;
+        if (retryCount > 5) {
+          setLiveStatus('unavailable');
+          return;
+        }
+        setLiveStatus('reconnecting');
+        retryTimer = setTimeout(
+          connect,
+          Math.min(1000 * (2 ** (retryCount - 1)), 30000)
+        );
+      });
+    }
+
+    connect();
+    return () => {
+      stopped = true;
+      clearTimeout(retryTimer);
+      if (socket && socket.readyState < WebSocket.CLOSING) {
+        socket.close(1000, 'Leaving friends');
+      }
     };
   }, [userEmail]);
 
@@ -115,6 +230,7 @@ export function Friends({ userEmail }) {
   }
 
   function openConversation(email) {
+    selectedFriendEmailRef.current = email;
     setSelectedFriendEmail(email);
     setError('');
     setNotice('');
@@ -155,7 +271,18 @@ export function Friends({ userEmail }) {
         ) : (
           <>
             <p className="mt-3">
-              Connect with readers and talk about what you are studying; verse sharing is coming next.
+              Connect with readers to discuss passages and share verses that stand out.
+            </p>
+            <p className="small text-secondary" role="status">
+              {liveStatus === 'connected'
+                ? 'Live messages connected.'
+                : liveStatus === 'connecting'
+                  ? 'Connecting to live messages...'
+                  : liveStatus === 'reconnecting'
+                    ? 'Reconnecting to live messages...'
+                    : liveStatus === 'unavailable'
+                    ? 'Live messages unavailable; refresh the page to reconnect.'
+                      : 'Live messages disconnected.'}
             </p>
             {error && <p className="text-danger" role="alert">{error}</p>}
             {notice && <p className="text-success" role="status">{notice}</p>}

@@ -3,6 +3,7 @@ const cookieParser = require('cookie-parser');
 const bcrypt = require('bcryptjs');
 const uuid = require('uuid');
 const DB = require('./database.js');
+const realtime = require('./websocket');
 
 // Application configuration.
 const app = express();
@@ -42,6 +43,7 @@ apiRouter.post('/auth/login', async (req, res) => {
   const user = await findUser('email', email);
 
   if (user && await bcrypt.compare(password || '', user.password)) {
+    realtime.closeUserConnections(user.email);
     user.token = uuid.v4();
     await DB.updateUser(user);
     setAuthCookie(res, user.token);
@@ -57,6 +59,7 @@ apiRouter.delete('/auth/logout', async (req, res) => {
   const user = await findUser('token', req.cookies[authCookieName]);
   if (user) {
     await DB.updateUserRemoveAuth(user.email);
+    realtime.closeUserConnections(user.email);
   }
   res.clearCookie(authCookieName);
   res.status(204).end();
@@ -161,10 +164,12 @@ apiRouter.post('/friends/:email/messages', verifyAuth, async (req, res) => {
       return;
     }
 
-    res.status(201).send(await DB.addMessage(req.user.email, friendEmail, {
+    const message = await DB.addMessage(req.user.email, friendEmail, {
       kind: 'verse',
       verse: { reference, text: verseText, translation },
-    }));
+    });
+    realtime.sendToUser(friendEmail, { type: 'message', message });
+    res.status(201).send(message);
     return;
   }
 
@@ -174,10 +179,12 @@ apiRouter.post('/friends/:email/messages', verifyAuth, async (req, res) => {
     return;
   }
 
-  res.status(201).send(await DB.addMessage(req.user.email, friendEmail, {
+  const message = await DB.addMessage(req.user.email, friendEmail, {
     kind: 'text',
     text,
-  }));
+  });
+  realtime.sendToUser(friendEmail, { type: 'message', message });
+  res.status(201).send(message);
 });
 
 // Proxy a random New Testament verse from the Bible API to the frontend.

@@ -1,5 +1,7 @@
+const http = require('http');
 const request = require('supertest');
 const { randomUUID } = require('crypto');
+const { WebSocket } = require('ws');
 
 const mockUsers = new Map();
 const mockMessages = [];
@@ -80,6 +82,7 @@ jest.mock('./database', () => ({
 }));
 
 const app = require('./service');
+const { attachWebSocketServer } = require('./websocket');
 
 beforeEach(() => {
   mockUsers.clear();
@@ -293,6 +296,86 @@ test('friends can exchange persistent messages, but non-friends cannot', async (
     .set('Cookie', firstCookie)
     .send({ kind: 'verse', verse: { reference: 'John 1:1' } });
   expect(invalidVerse.status).toBe(400);
+});
+
+test('authenticated friends receive new messages over WebSocket', async () => {
+  const sender = await createUser();
+  const recipient = await createUser();
+  mockUsers.get(recipient.email).friends = [sender.email];
+
+  const server = http.createServer(app);
+  const webSocketServer = attachWebSocketServer(server);
+  let connection;
+
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `ws://127.0.0.1:${server.address().port}/ws`;
+    const unauthenticated = new WebSocket(url);
+    const authenticationError = await new Promise((resolve) => {
+      unauthenticated.once('error', resolve);
+    });
+    expect(authenticationError.message).toContain('401');
+
+    const cookie = recipient.response.headers['set-cookie'][0].split(';')[0];
+    connection = new WebSocket(url, { headers: { Cookie: cookie } });
+    await new Promise((resolve, reject) => {
+      connection.once('open', resolve);
+      connection.once('error', reject);
+    });
+
+    const liveMessage = new Promise((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error('Timed out waiting for live message')),
+        3000
+      );
+      connection.once('message', (data) => {
+        clearTimeout(timeout);
+        try {
+          resolve(JSON.parse(data.toString()));
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+
+    const sent = await request(app)
+      .post(`/api/friends/${encodeURIComponent(recipient.email)}/messages`)
+      .set('Cookie', sender.response.headers['set-cookie'])
+      .send({ text: 'A live study note' });
+    expect(sent.status).toBe(201);
+    await expect(liveMessage).resolves.toMatchObject({
+      type: 'message',
+      message: {
+        senderEmail: sender.email,
+        recipientEmail: recipient.email,
+        text: 'A live study note',
+      },
+    });
+
+    const connectionClosed = new Promise((resolve) => {
+      connection.once('close', (code) => resolve(code));
+    });
+    const logout = await request(app)
+      .delete('/api/auth/logout')
+      .set('Cookie', recipient.response.headers['set-cookie']);
+    expect(logout.status).toBe(204);
+    await expect(connectionClosed).resolves.toBe(1008);
+  } finally {
+    if (connection) {
+      await new Promise((resolve) => {
+        if (connection.readyState === WebSocket.CLOSED) {
+          resolve();
+          return;
+        }
+        connection.once('close', resolve);
+        connection.close();
+      });
+    }
+    await new Promise((resolve) => webSocketServer.close(resolve));
+    if (server.listening) {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
 });
 
 test('logout clears the session and invalidates its cookie', async () => {

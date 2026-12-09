@@ -1,10 +1,44 @@
 const { test, expect } = require('@playwright/test');
 
+async function mockWebSocket(page) {
+  await page.addInitScript(() => {
+    const NativeWebSocket = window.WebSocket;
+    window.WebSocket = new Proxy(NativeWebSocket, {
+      construct(target, args) {
+        if (new URL(args[0]).pathname !== '/ws') {
+          return Reflect.construct(target, args);
+        }
+
+        const socket = new EventTarget();
+        socket.url = args[0];
+        socket.readyState = NativeWebSocket.CONNECTING;
+        const openTimer = setTimeout(() => {
+          socket.readyState = NativeWebSocket.OPEN;
+          socket.dispatchEvent(new Event('open'));
+        }, 0);
+        socket.close = () => {
+          clearTimeout(openTimer);
+          socket.readyState = NativeWebSocket.CLOSED;
+          socket.dispatchEvent(new Event('close'));
+        };
+        socket.emitMessage = (payload) => {
+          socket.dispatchEvent(new MessageEvent('message', {
+            data: JSON.stringify(payload),
+          }));
+        };
+        window.__ntConnectSocket = socket;
+        return socket;
+      },
+    });
+  });
+}
+
 test('reader can open a friend conversation and send a message', async ({ page }) => {
   const userEmail = 'reader@example.test';
   const friendEmail = 'friend@example.test';
   const messageText = 'I noticed something interesting in this chapter.';
 
+  await mockWebSocket(page);
   await page.route('**/api/auth/me', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -49,6 +83,7 @@ test('reader can open a friend conversation and send a message', async ({ page }
   });
 
   await page.goto('/friends');
+  await expect(page.getByText('Live messages connected.')).toBeVisible();
   await page.getByRole('button', { name: 'Message' }).click();
   await expect(page.getByRole('heading', {
     name: `Conversation with ${friendEmail}`,
@@ -56,6 +91,22 @@ test('reader can open a friend conversation and send a message', async ({ page }
   await page.getByLabel('Message').fill(messageText);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByText(messageText)).toBeVisible();
+
+  const liveMessageText = 'The passage stood out to me too.';
+  await page.evaluate((text) => {
+    window.__ntConnectSocket.emitMessage({
+      type: 'message',
+      message: {
+        id: 'live-message-1',
+        senderEmail: 'friend@example.test',
+        recipientEmail: 'reader@example.test',
+        kind: 'text',
+        text,
+        sentAt: new Date().toISOString(),
+      },
+    });
+  }, liveMessageText);
+  await expect(page.getByText(liveMessageText)).toBeVisible();
 });
 
 test('reader can share a selected verse from the library', async ({ page }) => {

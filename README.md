@@ -4,7 +4,7 @@
 
 [Live site](https://startup.peterhill.click) · [GitHub repository](https://github.com/CephasHill/startup) · [Development notes](notes.md)
 
-> **Project status:** The React frontend, authentication flow, Express service, restricted authentication endpoint, Bible API integration, and MongoDB-backed authentication/progress storage are functional. Real-time social features remain planned course milestones.
+> **Project status:** The React frontend, authentication flow, Express service, Bible API integration, MongoDB persistence, friend connections, direct messages, and live message delivery are implemented. Live friend reading activity remains a planned milestone.
 
 ## Project overview
 
@@ -17,7 +17,7 @@ This project demonstrates a responsive React single-page application, client-sid
 - **Daily reading workflow:** Date-based chapter assignments, completion tracking, and streak-focused dashboard.
 - **Reading experience:** Full New Testament navigation, chapter routes, verse numbering, footnotes, and translation selection.
 - **Responsive interface:** Bootstrap and custom CSS create a consistent experience across desktop and mobile layouts.
-- **Social direction:** Authenticated friends can exchange persistent direct messages and share selected verses. Live activity is planned next.
+- **Social direction:** Authenticated friends can exchange persistent direct messages, share selected verses, and receive messages live. Shared reading activity is planned next.
 - **Maintainable structure:** React components are organized by feature, with shared settings and progress managed through context providers.
 
 ## Run locally
@@ -87,19 +87,19 @@ sequenceDiagram
 - Authentication foundation: A dedicated login experience and course-planned registration and logout flow.
 - Structured Reading Plans: Users can select different timelines to read the New Testament, such as the weekly 5x5 Weekday Plan (260 chapters over 52 weeks) or the 90-Day Sprint.
 - Reading Interface: A clean, responsive library canvas to read chapters, complete with footnote support and multiple translations.
-- Friends and direct messages: Users can send and accept persisted friend requests, exchange text messages, and share selected verses. Live delivery remains planned.
-- Real-Time Sharing roadmap: Verse highlighting and instant sharing are planned extensions of the current reading experience.
+- Friends and direct messages: Users can send and accept persisted friend requests, exchange text messages, and share selected verses with friends.
+- Real-Time Sharing roadmap: Live friend reading activity and streak updates are planned extensions of the current reading experience.
 
 ## Technologies and implementation
 
-The React frontend, Node.js service, authentication flow, Bible API integration, and MongoDB persistence are implemented. WebSocket features remain planned for a later course deliverable.
+The React frontend, Node.js service, authentication flow, Bible API integration, MongoDB persistence, and authenticated WebSocket message delivery are implemented.
 
 - **HTML** - Semantic page structure supports the login, dashboard, reading, library, friends, and about views.
 - **CSS and Bootstrap** - Responsive layouts, accessible contrast, reusable styles, and responsive navigation.
 - **React and React Router** - A Vite-powered single-page application with feature-based components and route-based navigation.
 - **React Context and Hooks** - Shared reading settings and progress state, including persistence in browser local storage.
 - **Structured JSON data** - New Testament text and translation data are stored locally for fast chapter navigation without a network dependency.
-- **Service integrations** - A Node.js/Express service provides registration, login, logout, a restricted authentication endpoint, and a proxy endpoint for random New Testament verses from the Bible API. MongoDB persistence and WebSocket updates remain planned.
+- **Service integrations** - A Node.js/Express service provides authentication, progress and social APIs, a proxy endpoint for random New Testament verses, MongoDB persistence, and authenticated WebSocket delivery for new messages.
 
 ## Course deliverables
 
@@ -201,8 +201,8 @@ For this deliverable I did the following. I checked the box `[x]` and added a de
 For this deliverable I did the following. I checked the box `[x]` and added a description for things I completed.
 
 - [ ] I completed the prerequisites for this deliverable (Simon deployed, GitHub link, Git commits)
-- [ ] **Backend listens for WebSocket connection** - I did not complete this part of the deliverable.
-- [ ] **Frontend makes WebSocket connection** - I did not complete this part of the deliverable.
-- [ ] **Data sent over WebSocket connection** - I did not complete this part of the deliverable.
-- [ ] **WebSocket data displayed** - I did not complete this part of the deliverable.
-- [ ] **Application is fully functional** - I did not complete this part of the deliverable.
+- [x] **Backend listens for WebSocket connection** - The service upgrades authenticated `/ws` connections using the existing HTTP-only session cookie.
+- [x] **Frontend makes WebSocket connection** - The Friends page connects to `/ws` and retries after temporary disconnects.
+- [x] **Data sent over WebSocket connection** - Persisted direct messages and verse shares are pushed to the recipient's active connection.
+- [x] **WebSocket data displayed** - Incoming messages appear in an open friend conversation without refreshing.
+- [ ] **Application is fully functional** - Verify WebSocket upgrades through the production reverse proxy after deployment.
